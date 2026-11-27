@@ -1,0 +1,40 @@
+# City Club Linen
+
+A separate app (not part of maintenance) that tracks the linen each housekeeper takes out and brings back every day.
+
+## How a day works
+
+1. **Morning – Issue linen.** Laundry staff tap **+ Issue linen**, choose the housekeeper and building, and count the linen as they hand it over. The app gives the sheet a reference (e.g. ALB-001).
+2. **During the day.** If she needs more, open her sheet → **Add more linen**. Missing or damaged linen is reported per apartment → **Report missing**.
+3. **Afternoon – Record return.** Count the dirty linen and the unused clean linen she hands back.
+4. The app works out **Unexplained = issued − dirty back − clean back − reported missing**.
+5. **A manager** accepts or rejects each missing report and **approves** the sheet.
+
+Nothing is ever deleted. A mistake is fixed by a manager with **Correction** (e.g. −2 pillowcases) plus a reason, and every step is listed under **History**.
+
+## Screens
+
+- **Daily sheets** – every housekeeper's sheet for a day, with totals and who still has linen out.
+- **Month report** – issued, returned, missing, unexplained and lost value (in rand) by building, by housekeeper and by linen type. Print or save as PDF.
+- **Settings** (managers) – linen types and replacement cost, the housekeeper list, and staff PIN resets.
+
+## Who logs in
+
+Same PIN system as the maintenance app, but with its **own list**: the `STAFF_PINS` setting on this Netlify site.
+
+```
+Name,Role,PIN
+John,manager,1234
+Thembi,laundry,5678
+```
+
+Roles: `manager` (approves, corrects, settings) and `laundry` (issues and receives linen). Housekeepers don't log in – they are kept as a list in Settings.
+After their first login, everyone chooses their own PIN. Until `STAFF_PINS` is set the app runs in test mode with PINs 1111 (manager) and 2222 (laundry).
+
+## Later
+
+Laundry production (washers W01–W05, dryers D01–D06, ironer, drying lines, batches) and total stock counts.
+
+## Running it locally
+
+`npm install` then `npm run dev` and open http://localhost:8888.
