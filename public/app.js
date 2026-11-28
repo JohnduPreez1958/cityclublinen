@@ -245,14 +245,14 @@ const lnSaved = (sheet) => {
 
 function lnIssueForm() {
   const hks = linen.cfg.housekeepers.filter((h) => h.active);
-  if (!hks.length) {
-    openSheet(`<h2>No housekeepers yet</h2><p>${state.user.role === "manager" ? "Add your housekeepers under Settings first." : "Ask a manager to add the housekeepers under Settings."}</p>
-      <button class="btn light block" data-close>OK</button>`);
-    return;
-  }
+  const NEW = "__new";
   openSheet(`<h2>Issue linen</h2>
     <label class="f" for="liHk">Housekeeper</label>
-    <select id="liHk" class="t"><option value="">Choose…</option>${hks.map((h) => `<option value="${h.id}">${esc(h.name)}${h.building ? " · " + esc(h.building) : ""}</option>`).join("")}</select>
+    <select id="liHk" class="t"><option value="">Choose…</option>${hks.map((h) => `<option value="${h.id}">${esc(h.name)}${h.building ? " · " + esc(h.building) : ""}</option>`).join("")}
+      <option value="${NEW}">+ New housekeeper (not on the list)</option></select>
+    <div id="liNewBox" class="hidden"><label class="f" for="liNew">New housekeeper's name and surname</label>
+      <input id="liNew" class="t" maxlength="40" autocomplete="off">
+      <p class="muted small-note">She is added to the list for next time. A manager can see who added her under Settings.</p></div>
     <label class="f" for="liB">Building</label>
     <select id="liB" class="t"><option value="">Choose…</option>${linen.cfg.buildings.map((b) => `<option>${esc(b)}</option>`).join("")}</select>
     <label class="f" for="liApt">Apartments to service</label>
@@ -261,17 +261,30 @@ function lnIssueForm() {
     ${qtyGrid("li")}
     <p id="liErr" style="color:var(--red);min-height:1.2em"></p>
     <div class="row"><button class="btn light" data-close>Cancel</button><button class="btn gold" id="liSave">Issue</button></div>`, (s) => {
-    s.querySelector("#liHk").onchange = (e) => {
-      const h = hks.find((x) => x.id === e.target.value);
+    const sel = s.querySelector("#liHk");
+    const showNew = () => { s.querySelector("#liNewBox").classList.toggle("hidden", sel.value !== NEW); if (sel.value === NEW) s.querySelector("#liNew").focus(); };
+    sel.onchange = () => {
+      const h = hks.find((x) => x.id === sel.value);
       if (h && h.building) s.querySelector("#liB").value = h.building;
+      showNew();
     };
+    if (!hks.length) { sel.value = NEW; showNew(); }
     s.querySelector("#liSave").onclick = async () => {
-      const btn = s.querySelector("#liSave"); btn.disabled = true;
+      const btn = s.querySelector("#liSave"), errEl = s.querySelector("#liErr"); btn.disabled = true;
       try {
-        const r = await api("sheets", { method: "POST", body: { date: linen.date, housekeeper: s.querySelector("#liHk").value, building: s.querySelector("#liB").value,
+        let id = sel.value;
+        const building = s.querySelector("#liB").value;
+        if (id === NEW) {
+          if (!building) throw new Error("Choose the building");
+          const r = await api("housekeepers", { method: "POST", body: { name: s.querySelector("#liNew").value, building } });
+          linen.cfg.housekeepers = r.housekeepers; id = r.housekeeper.id;
+          // if the sheet fails below, she is already on the list — pick her next time
+          sel.insertAdjacentHTML("afterbegin", `<option value="${id}">${esc(r.housekeeper.name)}</option>`); sel.value = id; showNew();
+        }
+        const r = await api("sheets", { method: "POST", body: { date: linen.date, housekeeper: id, building,
           apartments: +s.querySelector("#liApt").value || 0, items: readGrid(s, "li") } });
         lnSaved(r.sheet); $("#sheet").classList.add("hidden"); toast(`Issued · ${r.sheet.ref}`); if (state.tab !== "day") { state.tab = "day"; render(); } else renderLinen();
-      } catch (e) { s.querySelector("#liErr").textContent = e.message; btn.disabled = false; }
+      } catch (e) { errEl.textContent = e.message; btn.disabled = false; }
     };
   });
 }
@@ -445,7 +458,8 @@ function renderLinenSetup(head) {
       <h3>Housekeepers</h3>
       <div class="card">${hks.map((h, i) => `<div class="setrow ${h.active ? "" : "off"}"><input class="t" data-hn="${i}" value="${esc(h.name)}" maxlength="40" placeholder="Name">
         <select class="t" data-hb="${i}"><option value="">Building…</option>${linen.cfg.buildings.map((b) => `<option ${h.building === b ? "selected" : ""}>${esc(b)}</option>`).join("")}</select>
-        <label class="small-note"><input type="checkbox" data-ha="${i}" ${h.active ? "checked" : ""}> Working</label></div>`).join("")}
+        <label class="small-note"><input type="checkbox" data-ha="${i}" ${h.active ? "checked" : ""}> Working</label></div>
+        ${h.addedBy ? `<p class="muted small-note" style="margin:-4px 0 10px 4px">Added on the day by ${esc(h.addedBy)}, ${new Date(h.addedAt).toLocaleDateString([], { day: "numeric", month: "short" })} — check her name and building</p>` : ""}`).join("")}
         <button class="btn light small" id="hAdd">+ Add housekeeper</button></div>
       <p class="muted small-note">Housekeepers who leave: untick "Working" (their old sheets stay in the reports).</p>
       <h3>Staff logins</h3><div class="card" id="staffLogins"><p class="muted">Loading…</p></div>
