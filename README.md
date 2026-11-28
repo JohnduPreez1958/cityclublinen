@@ -29,6 +29,7 @@ Thembi,laundry,5678
 ```
 
 Roles: `manager` (approves, corrects, settings) and `laundry` (issues and receives linen). Housekeepers don't log in – they are kept as a list in Settings.
+A new housekeeper on the day can be added straight from **Issue linen** → "+ New housekeeper" (laundry staff or managers); Settings shows who added her.
 After their first login, everyone chooses their own PIN. Until `STAFF_PINS` is set the app runs in test mode with PINs 1111 (manager) and 2222 (laundry).
 
 ## Later
