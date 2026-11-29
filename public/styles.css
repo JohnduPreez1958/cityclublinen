@@ -348,3 +348,21 @@ body.navtop .toast { bottom: 24px; }
 h3 { margin: 18px 4px 8px; }
 @media (max-width: 560px) { .tiles { grid-template-columns: repeat(2, 1fr); } .qgrid { grid-template-columns: 1fr; } }
 @media print { .tiles { grid-template-columns: repeat(4, 1fr); } }
+
+/* ---------- slip check */
+.badge.b-slip { background: #fde7d3; color: #9a4a0b; }
+.slipbox { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.slipthumb { height: 64px; border-radius: 8px; border: 1px solid var(--line); }
+.slipgrid { display: grid; gap: 6px; }
+.sg-h, .sg-r { display: grid; grid-template-columns: 1fr 80px 80px; gap: 8px; align-items: center; }
+.sg-h span { font-size: 12px; font-weight: 600; color: var(--muted); text-align: center; }
+.sg-r { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 4px 4px 4px 10px; font-size: 14px; }
+.sg-r input.q { width: 100%; padding: 9px 4px; text-align: center; font-size: 17px; border-radius: 8px; }
+.sg-r.off { border-color: #e9a15f; background: #fff6ec; }
+.lntable td.slipoff { background: #fff1e3; color: #9a4a0b; font-weight: 700; }
+.sliprow { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+.slipbtn { display: flex; flex-direction: column; align-items: center; gap: 4px; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 6px; font-size: 12px; cursor: pointer; }
+.slipbtn img { height: 70px; border-radius: 6px; }
+.slipgrid.ret .sg-h, .slipgrid.ret .sg-r { grid-template-columns: 1fr 34px 62px 62px 62px; gap: 6px; }
+.slipgrid.ret .sg-h span { font-size: 11px; line-height: 1.15; }
+.slipgrid.ret .out { text-align: center; color: var(--muted); font-weight: 600; }

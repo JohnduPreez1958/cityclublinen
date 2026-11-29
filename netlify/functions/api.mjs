@@ -18,6 +18,6 @@ function store(name) {
 }
 
 export default async (req) =>
-  handle(req, { settings: store("linen-settings"), linen: store("linen-sheets"), env: process.env });
+  handle(req, { settings: store("linen-settings"), linen: store("linen-sheets"), photos: store("linen-photos"), env: process.env });
 
 export const config = { path: "/api/*" };
