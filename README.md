@@ -32,9 +32,17 @@ Roles: `manager` (approves, corrects, settings) and `laundry` (issues and receiv
 A new housekeeper on the day can be added straight from **Issue linen** → "+ New housekeeper" (laundry staff or managers); Settings shows who added her.
 After their first login, everyone chooses their own PIN. After changing `STAFF_PINS` in Netlify, the app must be deployed again before the new list works. Until `STAFF_PINS` is set the app runs in test mode with PINs 1111 (manager) and 2222 (laundry).
 
+## Laundry production (Machines and Shift report)
+
+- **Machines** shows every washer, dryer and the drying lines: free, running (with when it should be ready), or overdue (red).
+- To start a load: tap the machine → photo of the load → how many of each item. The app shows how full the load is against the full-load sizes; more than a full load needs a note. Dryers have a tick box for "finishing" towels and covers that came off the lines.
+- Tap **Finish** (or **Take down** on the lines) when it comes out; a photo and a note (stains, damage) are optional.
+- **Shift report**: per shift (Morning 07–15, Afternoon 15–23, Night 23–07): wash loads, pieces washed/dried/hung, per machine loads vs possible in 8 hours, how full the loads were and hours busy, per person, and every load with its photos. A manager can cancel a wrong load with a reason (it stays listed).
+- Machines, cycle times and full-load sizes are set under **Settings → Laundry machines**.
+
 ## Later
 
-Laundry production (washers W01–W05, dryers D01–D06, ironer, drying lines, batches) and total stock counts.
+Ironing and total stock counts.
 
 ## Running it locally
 
