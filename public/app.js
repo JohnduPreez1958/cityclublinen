@@ -358,8 +358,6 @@ function lnIssueForm() {
       <p class="muted small-note">She is added to the list for next time. A manager can see who added her under Settings.</p></div>
     <label class="f" for="liB">Building</label>
     <select id="liB" class="t"><option value="">Choose…</option>${linen.cfg.buildings.map((b) => `<option>${esc(b)}</option>`).join("")}</select>
-    <label class="f" for="liApt">Apartments to service</label>
-    <input id="liApt" class="t" type="number" inputmode="numeric" min="0" max="200" style="max-width:120px">
     ${issueFields("is")}
     <label class="f" for="liNote">Note (optional)</label><input id="liNote" class="t" maxlength="200">
     <p id="liErr" style="color:var(--red);min-height:1.2em"></p>
@@ -386,7 +384,7 @@ function lnIssueForm() {
           sel.insertAdjacentHTML("afterbegin", `<option value="${id}">${esc(r.housekeeper.name)}</option>`); sel.value = id; showNew();
         }
         const r = await api("sheets", { method: "POST", body: { date: linen.date, housekeeper: id, building,
-          apartments: +s.querySelector("#liApt").value || 0, ...readIssue(), note: s.querySelector("#liNote").value } });
+          ...readIssue(), note: s.querySelector("#liNote").value } });
         lnSaved(r.sheet); $("#sheet").classList.add("hidden"); toast(`Issued · ${r.sheet.ref}`); if (state.tab !== "day") { state.tab = "day"; render(); } else renderLinen();
       } catch (e) { errEl.textContent = e.message; btn.disabled = false; }
     };
