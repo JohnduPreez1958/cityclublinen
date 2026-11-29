@@ -170,15 +170,31 @@ function lnTotals(sheet) {
   const unexplained = {};
   for (const k of new Set([...Object.keys(issued), ...Object.keys(dirty), ...Object.keys(clean), ...Object.keys(missing)]))
     unexplained[k] = (issued[k] || 0) - (dirty[k] || 0) - (clean[k] || 0) - (missing[k] || 0);
-  return { issued, dirty, clean, missing, unexplained };
+  // the slip check: what her slip asked for vs what was handed over, for every issue that had a slip
+  const requested = {}, slipDiff = {};
+  let slips = 0, noSlip = 0;
+  for (const e of sheet.issues || []) {
+    if (e.correction) continue;
+    if (e.noSlip) noSlip++;
+    if (!e.slipPhoto && !Object.keys(e.requested || {}).length) continue;
+    slips++;
+    for (const k of new Set([...Object.keys(e.items || {}), ...Object.keys(e.requested || {})])) {
+      requested[k] = (requested[k] || 0) + ((e.requested || {})[k] || 0);
+      const d = ((e.items || {})[k] || 0) - ((e.requested || {})[k] || 0);
+      if (d) slipDiff[k] = (slipDiff[k] || 0) + d;
+    }
+  }
+  return { issued, dirty, clean, missing, unexplained, requested, slipDiff, slips, noSlip };
 }
+const slipBadge = (t) => (Object.keys(t.slipDiff).length ? `<span class="badge b-slip">Slip ≠ issued</span>` : "") + (t.noSlip ? `<span class="badge b-waiting">No slip</span>` : "");
 function lnStatus(s) {
   const t = lnTotals(s), u = lnSum(t.unexplained), pend = s.missing.filter((m) => m.status === "pending").length;
-  if (s.approved) return `<span class="badge b-done">Approved ✓</span>`;
-  if (!s.returns.length) return `<span class="badge b-in_progress">Out · ${lnSum(t.issued)} pieces</span>`;
-  if (u > 0) return `<span class="badge b-out">Short ${u}</span>${pend ? `<span class="badge b-waiting">${pend} to check</span>` : ""}`;
-  if (u < 0) return `<span class="badge b-waiting">${-u} extra back</span>`;
-  return `<span class="badge b-done">Balanced</span>${pend ? `<span class="badge b-waiting">${pend} to check</span>` : ""}`;
+  const sb = slipBadge(t), pb = pend ? `<span class="badge b-waiting">${pend} to check</span>` : "";
+  if (s.approved) return `<span class="badge b-done">Approved ✓</span>${sb}`;
+  if (!s.returns.length) return `<span class="badge b-in_progress">Out · ${lnSum(t.issued)} pieces</span>${sb}`;
+  if (u > 0) return `<span class="badge b-out">Short ${u}</span>${pb}${sb}`;
+  if (u < 0) return `<span class="badge b-waiting">${-u} extra back</span>${sb}`;
+  return `<span class="badge b-done">Balanced</span>${pb}${sb}`;
 }
 
 async function renderLinen() {
@@ -205,6 +221,7 @@ async function renderLinen() {
     if (s.returns.length) tot.unexplained += Math.max(0, lnSum(t.unexplained));
   }
   const out = list.filter((s) => !s.returns.length).length;
+  const slipOff = list.filter((s) => { const t = lnTotals(s); return Object.keys(t.slipDiff).length || t.noSlip; }).length;
   app.innerHTML = `${head}
     <div class="filters">
       <input type="date" id="lnDate" class="t" value="${esc(linen.date)}" style="max-width:170px">
@@ -216,6 +233,7 @@ async function renderLinen() {
       <div class="tile"><b>${tot.missing}</b><span>Reported missing</span></div>
       <div class="tile ${tot.unexplained ? "bad" : ""}"><b>${tot.unexplained}</b><span>Unexplained</span></div>
     </div>
+    ${slipOff ? `<p class="warnline amber" style="margin:4px 0 8px">${slipOff} sheet${slipOff === 1 ? "" : "s"} where the linen handed over is not the same as her slip (or there was no slip). Open ${slipOff === 1 ? "it" : "them"} to check.</p>` : ""}
     ${out ? `<p class="muted" style="margin:4px">${out} housekeeper${out === 1 ? " has" : "s have"} not returned linen yet.</p>` : ""}
     <button class="btn gold block" id="lnIssue" style="margin:8px 0 14px">+ Issue linen to a housekeeper</button>
     ${list.length ? list.map((s) => `<div class="card lncard" data-ln="${s.id}">
@@ -238,6 +256,68 @@ function qtyGrid(prefix, values = {}, signed = false) {
     <input type="number" inputmode="numeric" ${signed ? "" : 'min="0"'} max="999" step="1" class="t q" id="${prefix}_${t.id}" value="${values[t.id] || ""}" placeholder="0"></label>`).join("")}</div>`;
 }
 const readGrid = (root, prefix) => Object.fromEntries(lnTypes().map((t) => [t.id, +(root.querySelector(`#${prefix}_${t.id}`).value || 0)]));
+async function compressPhoto(file) {
+  const img = await new Promise((resolve, reject) => { const i = new Image(); i.onload = () => resolve(i); i.onerror = reject; i.src = URL.createObjectURL(file); });
+  const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
+  const c = document.createElement("canvas");
+  c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  URL.revokeObjectURL(img.src);
+  return c.toDataURL("image/jpeg", 0.75);
+}
+const photoUrl = (key) => `/api/photos/${encodeURIComponent(key)}?t=${encodeURIComponent(state.token)}`;
+const showPhoto = (key, back) => openSheet(`<h2>Her slip</h2><img class="full" src="${photoUrl(key)}" alt="Slip photo">
+  <button class="btn light block" id="phBack" style="margin-top:12px">Back</button>`, (s) => (s.querySelector("#phBack").onclick = back));
+
+// issuing: photo of her slip, what the slip asks for, and what is actually handed over
+function issueFields(p) {
+  return `<label class="f">1. Photo of her slip</label>
+    <div class="slipbox"><label class="btn light" for="${p}Cam">📷 Take photo of slip</label>
+      <input id="${p}Cam" type="file" accept="image/*" capture="environment" class="hidden">
+      <img id="${p}Img" class="slipthumb hidden" alt="">
+      <span id="${p}Ph" class="muted small-note"></span></div>
+    <label class="small-note"><input type="checkbox" id="${p}No"> No slip today (it will be flagged for the manager)</label>
+    <label class="f">2. Count it: what the slip asks for, and what you hand over</label>
+    <div class="slipgrid"><div class="sg-h"><span></span><span>On her slip</span><span>Handed over</span></div>
+      ${lnTypes().map((t) => `<div class="sg-r" id="${p}R_${t.id}"><span>${esc(t.name)}</span>
+        <input type="number" inputmode="numeric" min="0" max="999" class="t q" id="${p}Q_${t.id}" placeholder="0">
+        <input type="number" inputmode="numeric" min="0" max="999" class="t q" id="${p}I_${t.id}" placeholder="0"></div>`).join("")}</div>
+    <button type="button" class="btn light small" id="${p}Same" style="margin-top:6px">Handed over = same as slip</button>
+    <p id="${p}Diff" class="warnline amber hidden" style="margin-top:8px"></p>`;
+}
+function wireIssueFields(s, p) {
+  const st = { photo: null };
+  const g = (id) => s.querySelector("#" + p + id);
+  const check = () => {
+    const diffs = [];
+    for (const t of lnTypes()) {
+      const q = +(g("Q_" + t.id).value || 0), i = +(g("I_" + t.id).value || 0);
+      const off = (st.photo || q) && q !== i;
+      g("R_" + t.id).classList.toggle("off", !!off);
+      if (off) diffs.push(`${t.name}: slip ${q}, handed over ${i}`);
+    }
+    g("Diff").classList.toggle("hidden", !diffs.length);
+    g("Diff").innerHTML = diffs.length ? `<b>Not the same as her slip:</b><br>${diffs.map(esc).join("<br>")}<br><span class="small-note">If that is right (e.g. not enough stock), add a note. It will be flagged for the manager.</span>` : "";
+  };
+  s.querySelectorAll(".slipgrid input").forEach((x) => (x.oninput = check));
+  g("Same").onclick = () => { for (const t of lnTypes()) g("I_" + t.id).value = g("Q_" + t.id).value; check(); };
+  g("Cam").onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    g("Ph").textContent = "Saving photo…";
+    try {
+      const dataUrl = await compressPhoto(f);
+      const r = await api("photos", { method: "POST", body: { dataUrl } });
+      st.photo = r.key; g("Img").src = dataUrl; g("Img").classList.remove("hidden"); g("Ph").textContent = "Photo saved ✓"; g("No").checked = false;
+    } catch (er) { g("Ph").textContent = er.message; }
+    check();
+  };
+  return () => ({
+    slipPhoto: st.photo, noSlip: g("No").checked,
+    requested: Object.fromEntries(lnTypes().map((t) => [t.id, +(g("Q_" + t.id).value || 0)])),
+    items: Object.fromEntries(lnTypes().map((t) => [t.id, +(g("I_" + t.id).value || 0)])),
+  });
+}
+
 const lnSaved = (sheet) => {
   const i = linen.sheets.list.findIndex((s) => s.id === sheet.id);
   if (i >= 0) linen.sheets.list[i] = sheet; else linen.sheets.list.push(sheet);
@@ -257,10 +337,11 @@ function lnIssueForm() {
     <select id="liB" class="t"><option value="">Choose…</option>${linen.cfg.buildings.map((b) => `<option>${esc(b)}</option>`).join("")}</select>
     <label class="f" for="liApt">Apartments to service</label>
     <input id="liApt" class="t" type="number" inputmode="numeric" min="0" max="200" style="max-width:120px">
-    <label class="f">Linen issued (count it as you hand it over)</label>
-    ${qtyGrid("li")}
+    ${issueFields("is")}
+    <label class="f" for="liNote">Note (optional)</label><input id="liNote" class="t" maxlength="200">
     <p id="liErr" style="color:var(--red);min-height:1.2em"></p>
     <div class="row"><button class="btn light" data-close>Cancel</button><button class="btn gold" id="liSave">Issue</button></div>`, (s) => {
+    const readIssue = wireIssueFields(s, "is");
     const sel = s.querySelector("#liHk");
     const showNew = () => { s.querySelector("#liNewBox").classList.toggle("hidden", sel.value !== NEW); if (sel.value === NEW) s.querySelector("#liNew").focus(); };
     sel.onchange = () => {
@@ -282,7 +363,7 @@ function lnIssueForm() {
           sel.insertAdjacentHTML("afterbegin", `<option value="${id}">${esc(r.housekeeper.name)}</option>`); sel.value = id; showNew();
         }
         const r = await api("sheets", { method: "POST", body: { date: linen.date, housekeeper: id, building,
-          apartments: +s.querySelector("#liApt").value || 0, items: readGrid(s, "li") } });
+          apartments: +s.querySelector("#liApt").value || 0, ...readIssue(), note: s.querySelector("#liNote").value } });
         lnSaved(r.sheet); $("#sheet").classList.add("hidden"); toast(`Issued · ${r.sheet.ref}`); if (state.tab !== "day") { state.tab = "day"; render(); } else renderLinen();
       } catch (e) { errEl.textContent = e.message; btn.disabled = false; }
     };
@@ -293,19 +374,25 @@ function lnDetail(sheet) {
   if (!sheet) return;
   const mgr = state.user.role === "manager";
   const t = lnTotals(sheet);
-  const ids = lnTypes().map((x) => x.id).filter((id) => [t.issued, t.dirty, t.clean, t.missing, t.unexplained].some((o) => o[id]));
+  const ids = lnTypes().map((x) => x.id).filter((id) => [t.issued, t.dirty, t.clean, t.missing, t.unexplained, t.requested].some((o) => o[id]));
+  const hasSlip = t.slips > 0;
+  const slipPhotos = sheet.issues.filter((e) => e.slipPhoto);
   const canEdit = !sheet.approved || mgr;
   const row = (id) => {
     const u = t.unexplained[id] || 0;
-    return `<tr><td>${esc(lnName(id))}</td><td>${t.issued[id] || 0}</td><td>${t.dirty[id] || 0}</td><td>${t.clean[id] || 0}</td><td>${t.missing[id] || 0}</td>
-      <td class="${u > 0 ? "neg" : u < 0 ? "pos" : ""}">${sheet.returns.length ? u : "–"}</td></tr>`;
+    const sd = t.slipDiff[id] || 0;
+    return `<tr><td>${esc(lnName(id))}</td>${hasSlip ? `<td class="${sd ? "slipoff" : ""}">${t.requested[id] || 0}</td>` : ""}<td class="${sd ? "slipoff" : ""}">${t.issued[id] || 0}</td><td>${t.dirty[id] || 0}</td><td>${t.clean[id] || 0}</td><td>${t.missing[id] || 0}</td>
+      <td class="${!sheet.returns.length ? "" : u > 0 ? "neg" : u < 0 ? "pos" : ""}">${sheet.returns.length ? u : "–"}</td></tr>`;
   };
   openSheet(`<h2>${esc(sheet.hkName)} · ${esc(sheet.ref)}</h2>
     <p class="muted" style="margin-top:-6px">${esc(sheet.building)} · ${esc(sheet.date)}${sheet.apartments ? ` · ${sheet.apartments} apartments` : ""}</p>
     <div class="badges">${lnStatus(sheet)}</div>
-    <div class="tablewrap"><table class="lntable"><thead><tr><th>Linen</th><th>Issued</th><th>Dirty back</th><th>Clean back</th><th>Missing</th><th>Unexplained</th></tr></thead>
+    <div class="tablewrap"><table class="lntable"><thead><tr><th>Linen</th>${hasSlip ? "<th>On slip</th>" : ""}<th>Issued</th><th>Dirty back</th><th>Clean back</th><th>Missing</th><th>Unexplained</th></tr></thead>
       <tbody>${ids.map(row).join("")}</tbody>
-      <tfoot><tr><td>Total</td><td>${lnSum(t.issued)}</td><td>${lnSum(t.dirty)}</td><td>${lnSum(t.clean)}</td><td>${lnSum(t.missing)}</td><td>${sheet.returns.length ? lnSum(t.unexplained) : "–"}</td></tr></tfoot></table></div>
+      <tfoot><tr><td>Total</td>${hasSlip ? `<td>${lnSum(t.requested)}</td>` : ""}<td>${lnSum(t.issued)}</td><td>${lnSum(t.dirty)}</td><td>${lnSum(t.clean)}</td><td>${lnSum(t.missing)}</td><td>${sheet.returns.length ? lnSum(t.unexplained) : "–"}</td></tr></tfoot></table></div>
+    ${Object.keys(t.slipDiff).length ? `<p class="warnline amber">Handed over is not the same as her slip: ${Object.entries(t.slipDiff).map(([k, d]) => `${esc(lnName(k))} ${d > 0 ? "+" : ""}${d}`).join(", ")}. Check the slip photo${sheet.issues.some((e) => e.note) ? ` · Note: ${sheet.issues.filter((e) => e.note).map((e) => esc(e.note)).join("; ")}` : ""}.</p>` : ""}
+    ${t.noSlip ? `<p class="warnline amber">Linen was issued without a slip${t.noSlip > 1 ? ` (${t.noSlip} times)` : ""}.</p>` : ""}
+    ${slipPhotos.length ? `<div class="sliprow">${slipPhotos.map((e, i) => `<button class="slipbtn" data-ph="${esc(e.slipPhoto)}"><img src="${photoUrl(e.slipPhoto)}" alt="">${i ? "Extra slip" : "Her slip"} · ${new Date(e.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</button>`).join("")}</div>` : ""}
     ${sheet.returns.length ? "" : `<p class="muted small-note">Unexplained shows once the linen has been counted back.</p>`}
     ${sheet.missing.length ? `<h3>Missing / damaged by apartment</h3>${sheet.missing.map((m) => `<div class="mline">
         <span><b>${esc(m.room)}</b> · ${m.qty} × ${esc(lnName(m.type))} · ${esc(m.reason)}${m.note ? ` <span class="muted">(${esc(m.note)})</span>` : ""}</span>
@@ -326,12 +413,25 @@ function lnDetail(sheet) {
     };
     s.querySelectorAll("[data-ok]").forEach((b) => (b.onclick = () => act("check", { missingId: b.dataset.ok, ok: true }).catch((e) => toast(e.message))));
     s.querySelectorAll("[data-no]").forEach((b) => (b.onclick = () => act("check", { missingId: b.dataset.no, ok: false }).catch((e) => toast(e.message))));
+    s.querySelectorAll("[data-ph]").forEach((b) => (b.onclick = () => showPhoto(b.dataset.ph, () => lnDetail(sheet))));
     const q = (id) => s.querySelector(id);
-    if (q("#ldMore")) q("#ldMore").onclick = () => lnQtyForm(sheet, "Add more linen", "Extra linen issued", (root) => act("issue", { items: readGrid(root, "qa"), note: root.querySelector("#qNote").value }));
+    if (q("#ldMore")) q("#ldMore").onclick = () => lnMoreForm(sheet, act);
     if (q("#ldRet")) q("#ldRet").onclick = () => lnReturnForm(sheet, false, act);
     if (q("#ldCor")) q("#ldCor").onclick = () => lnCorrect(sheet, act);
     if (q("#ldMiss")) q("#ldMiss").onclick = () => lnMissingForm(sheet, act);
     if (q("#ldOk")) q("#ldOk").onclick = () => act("approve", {}).then(() => toast("Approved")).catch((e) => toast(e.message));
+  });
+}
+
+function lnMoreForm(sheet, act) {
+  openSheet(`<h2>Add more linen</h2><p class="muted">${esc(sheet.hkName)} · ${esc(sheet.ref)}</p>
+    ${issueFields("mo")}
+    <label class="f" for="qNote">Note (optional)</label><input id="qNote" class="t" maxlength="200">
+    <p id="qErr" style="color:var(--red);min-height:1.2em"></p>
+    <div class="row"><button class="btn light" id="qBack">Back</button><button class="btn gold" id="qSave">Save</button></div>`, (s) => {
+    const readIssue = wireIssueFields(s, "mo");
+    s.querySelector("#qBack").onclick = () => lnDetail(sheet);
+    s.querySelector("#qSave").onclick = () => act("issue", { ...readIssue(), note: s.querySelector("#qNote").value }).then(() => toast("Saved")).catch((e) => (s.querySelector("#qErr").textContent = e.message));
   });
 }
 
@@ -403,16 +503,17 @@ async function renderLinenMonth(head) {
   }
   const sheets = linen.report.sheets;
   const groups = { building: {}, hk: {}, type: {} };
-  const blank = () => ({ issued: 0, back: 0, missing: 0, unexplained: 0, cost: 0, sheets: 0, open: 0 });
+  const blank = () => ({ issued: 0, back: 0, missing: 0, unexplained: 0, cost: 0, sheets: 0, open: 0, slipOff: 0 });
   let all = blank();
   for (const s of sheets) {
     const t = lnTotals(s);
     const add = (g, key) => {
       const o = (g[key] = g[key] || blank());
-      o.sheets++; if (!s.approved) o.open++;
+      o.sheets++; if (!s.approved) o.open++; if (off) o.slipOff++;
     };
+    const off = Object.keys(t.slipDiff).length || t.noSlip;
     add(groups.building, s.building); add(groups.hk, s.hkName);
-    all.sheets++; if (!s.approved) all.open++;
+    all.sheets++; if (!s.approved) all.open++; if (off) all.slipOff++;
     for (const id of new Set([...Object.keys(t.issued), ...Object.keys(t.unexplained)])) {
       const issued = t.issued[id] || 0, back = (t.dirty[id] || 0) + (t.clean[id] || 0), miss = t.missing[id] || 0;
       const un = s.returns.length ? Math.max(0, t.unexplained[id] || 0) : 0;
@@ -423,10 +524,10 @@ async function renderLinenMonth(head) {
       }
     }
   }
-  const table = (title, g) => {
+  const table = (title, g, slipCol) => {
     const rows = Object.entries(g).sort((a, b) => (b[1].unexplained + b[1].missing) - (a[1].unexplained + a[1].missing));
-    return `<h3>${title}</h3>${rows.length ? `<div class="tablewrap"><table class="lntable"><thead><tr><th></th><th>Issued</th><th>Back</th><th>Missing</th><th>Unexplained</th><th>Lost value</th></tr></thead>
-      <tbody>${rows.map(([k, o]) => `<tr><td>${esc(k)}</td><td>${o.issued}</td><td>${o.back}</td><td>${o.missing}</td><td class="${o.unexplained ? "neg" : ""}">${o.unexplained}</td><td>${rand(o.cost)}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">Nothing this month.</p>`}`;
+    return `<h3>${title}</h3>${rows.length ? `<div class="tablewrap"><table class="lntable"><thead><tr><th></th><th>Issued</th><th>Back</th><th>Missing</th><th>Unexplained</th><th>Lost value</th>${slipCol ? "<th>Sheets ≠ slip</th>" : ""}</tr></thead>
+      <tbody>${rows.map(([k, o]) => `<tr><td>${esc(k)}</td><td>${o.issued}</td><td>${o.back}</td><td>${o.missing}</td><td class="${o.unexplained ? "neg" : ""}">${o.unexplained}</td><td>${rand(o.cost)}</td>${slipCol ? `<td class="${o.slipOff ? "slipoff" : ""}">${o.slipOff}</td>` : ""}</tr>`).join("")}</tbody></table></div>` : `<p class="muted">Nothing this month.</p>`}`;
   };
   app.innerHTML = `${head}
     <div class="filters"><input type="month" id="lnMonth" class="t" value="${esc(linen.month)}" style="max-width:190px"></div>
@@ -436,8 +537,8 @@ async function renderLinenMonth(head) {
       <div class="tile ${all.unexplained ? "bad" : ""}"><b>${all.unexplained}</b><span>Unexplained</span></div>
       <div class="tile"><b>${rand(all.cost)}</b><span>Lost value</span></div>
     </div>
-    <p class="muted" style="margin:4px">${all.sheets} sheets · ${all.open} not yet approved. Lost value = unexplained + accepted missing × replacement cost (set in Settings).</p>
-    ${table("By building", groups.building)}${table("By housekeeper", groups.hk)}${table("By linen type", groups.type)}
+    <p class="muted" style="margin:4px">${all.sheets} sheets · ${all.open} not yet approved · ${all.slipOff} where the linen handed over was not the same as her slip (or no slip). Lost value = unexplained + accepted missing × replacement cost (set in Settings).</p>
+    ${table("By building", groups.building, true)}${table("By housekeeper", groups.hk, true)}${table("By linen type", groups.type)}
     <button class="btn light" onclick="window.print()" style="margin-top:12px">Print / save as PDF</button>`;
   wireLinenHead();
   $("#lnMonth").onchange = (e) => { if (e.target.value) { linen.month = e.target.value; renderLinen(); } };

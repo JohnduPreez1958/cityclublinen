@@ -23,7 +23,7 @@ function fileStore(name) {
     },
   };
 }
-const stores = { settings: fileStore("settings"), linen: fileStore("linen"), env: process.env };
+const stores = { settings: fileStore("settings"), linen: fileStore("linen"), photos: fileStore("photos"), env: process.env };
 
 http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost");
