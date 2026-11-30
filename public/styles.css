@@ -387,3 +387,6 @@ h3 { margin: 18px 4px 8px; }
 .capgrid label { display: flex; flex-direction: column; font-size: 12px; color: var(--muted); }
 .capgrid input.t { padding: 8px; }
 #tabs button .lbl { white-space: nowrap; }
+.mline.ready { background: #eef8f0; border-radius: 8px; padding-left: 6px; }
+.ok { color: #2f7a47; }
+.warnline.green { background: #eaf6ee; color: #23643a; border: 1px solid #bfe2c9; }

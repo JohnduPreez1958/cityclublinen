@@ -657,7 +657,7 @@ const pItem = (id) => (prod.cfg.items.find((i) => i.id === id) || { name: id }).
 const pMachine = (id) => prod.cfg.machines.find((m) => m.id === id);
 const hm = (ts) => new Date(ts).toLocaleTimeString("en-ZA", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Africa/Johannesburg" });
 const itemsText = (o) => Object.entries(o || {}).map(([k, v]) => `${v} ${pItem(k).toLowerCase()}`).join(", ");
-const KIND_LABEL = { wash: "Washers", dry: "Dryers", line: "Drying lines" };
+const KIND_LABEL = { wash: "Washers", dry: "Dryers", line: "Drying lines", iron: "Ironing" };
 
 async function prodCfg() {
   if (!prod.cfg) prod.cfg = await api("prod/config");
@@ -675,28 +675,36 @@ async function renderFloor() {
   if (state.tab !== "floor") return;
   const now = Date.now();
   const card = (m) => {
-    if (m.kind === "line") {
+    if (m.multi || m.kind === "line") {
+      const line = m.kind === "line";
       const batches = prod.running.filter((l) => l.machine === m.id);
-      return `<div class="card mcard"><div class="mhead"><div><b>${esc(m.name)}</b><div class="muted small-note">${batches.length ? `${batches.length} batch${batches.length === 1 ? "" : "es"} hanging` : "Nothing hanging"}</div></div>
-        <button class="btn gold small" data-start="${m.id}">+ Hang a batch</button></div>
-        ${batches.map((l) => `<div class="mline"><span>${esc(itemsText(l.items))}<br><small class="muted">Hung ${hm(l.startedAt)} by ${esc(l.startedBy)} · ${Math.round((now - l.startedAt) / 6e4)} min</small></span>
-          <button class="btn green small" data-finish="${l.key}">Take down</button></div>`).join("")}</div>`;
+      return `<div class="card mcard"><div class="mhead"><div><b>${esc(m.name)}</b><div class="muted small-note">${batches.length ? `${batches.length} batch${batches.length === 1 ? "" : "es"} ${line ? "hanging" : "being ironed"}` : line ? `Nothing hanging · ${Math.round(m.minutes / 6) / 10} h on the line` : "Not in use"}</div></div>
+        <button class="btn gold small" data-start="${m.id}">${line ? "+ Hang a batch" : "+ Start ironing"}</button></div>
+        ${batches.map((l) => {
+          const due = l.minutes ? l.startedAt + l.minutes * 6e4 : null, ready = line && due && now >= due;
+          return `<div class="mline ${ready ? "ready" : ""}"><span>${esc(itemsText(l.items))}<br><small class="muted">${line ? "Hung" : "Started"} ${hm(l.startedAt)} by ${esc(l.startedBy)} · ${Math.round((now - l.startedAt) / 6e4)} min</small>
+            ${line ? `<br><small>${ready ? `<b class="ok">Dry — finish it in a dryer (${prod.cfg.machines.find((x) => x.kind === "dry")?.finishMinutes || 20} min)</b>` : `To the dryer at about ${hm(due)}`}</small>` : ""}</span>
+          <button class="btn green small" data-finish="${l.key}">${line ? "Take down" : "Finished"}</button></div>`;
+        }).join("")}</div>`;
     }
     const l = prod.running.find((x) => x.machine === m.id);
-    if (!l) return `<div class="card mcard free"><div class="mhead"><div><b>${esc(m.id)}</b> · ${esc(m.name)}<div class="muted small-note">Free · ${m.minutes} min cycle</div></div>
+    if (!l) return `<div class="card mcard free"><div class="mhead"><div><b>${esc(m.id)}</b> · ${esc(m.name)}<div class="muted small-note">Free · ${m.kind === "iron" ? Object.entries(m.cap).map(([k, v]) => `${v} ${pItem(k).toLowerCase()}`).join(" / ") + " per hour" : `${m.minutes} min cycle`}</div></div>
       <button class="btn gold small" data-start="${m.id}">Start load</button></div></div>`;
-    const due = l.startedAt + m.minutes * 6e4, late = now > due + 10 * 6e4;
-    const pct = Math.min(100, Math.round(((now - l.startedAt) / (m.minutes * 6e4)) * 100));
+    const mins = l.minutes || m.minutes || 0;
+    const due = mins ? l.startedAt + mins * 6e4 : null, late = due && now > due + 10 * 6e4;
+    const pct = mins ? Math.min(100, Math.round(((now - l.startedAt) / (mins * 6e4)) * 100)) : 0;
     return `<div class="card mcard ${late ? "late" : "busy"}"><div class="mhead"><div><b>${esc(m.id)}</b> · ${esc(m.name)}
         <div class="small-note">${esc(itemsText(l.items))}${l.finishing ? " · finishing" : ""}</div>
-        <div class="muted small-note">Started ${hm(l.startedAt)} by ${esc(l.startedBy)} · ${late ? `<b class="neg">Should have finished at ${hm(due)}</b>` : `ready about ${hm(due)}`}</div></div>
+        <div class="muted small-note">Started ${hm(l.startedAt)} by ${esc(l.startedBy)}${!due ? "" : late ? ` · <b class="neg">Should have finished at ${hm(due)}</b>` : ` · ready about ${hm(due)}`}</div></div>
       <button class="btn green small" data-finish="${l.key}">Finish</button></div>
       <div class="pbar"><span style="width:${pct}%"></span></div></div>`;
   };
-  const groups = ["wash", "dry", "line"].map((k) => [k, prod.cfg.machines.filter((m) => m.kind === k)]).filter(([, ms]) => ms.length);
-  const late = prod.running.filter((l) => { const m = pMachine(l.machine); return m && m.kind !== "line" && now > l.startedAt + (m.minutes + 10) * 6e4; }).length;
+  const groups = ["wash", "line", "dry", "iron"].map((k) => [k, prod.cfg.machines.filter((m) => m.kind === k)]).filter(([, ms]) => ms.length);
+  const late = prod.running.filter((l) => { const m = pMachine(l.machine); return m && m.kind !== "line" && l.minutes && now > l.startedAt + (l.minutes + 10) * 6e4; }).length;
+  const dryLines = prod.running.filter((l) => l.kind === "line" && l.minutes && now >= l.startedAt + l.minutes * 6e4).length;
   app.innerHTML = `<p class="muted center" style="margin:4px 0 10px">${esc(SHIFT_NAME[prod.cfg.now.shift])} shift · ${esc(prod.cfg.now.date)}</p>
     ${late ? `<p class="warnline amber">${late} machine${late === 1 ? " has" : "s have"} finished but the load has not been taken out. Tap <b>Finish</b> when you empty it.</p>` : ""}
+    ${dryLines ? `<p class="warnline green">${dryLines} batch${dryLines === 1 ? " has" : "es have"} been on the line long enough — take ${dryLines === 1 ? "it" : "them"} down and finish in a dryer.</p>` : ""}
     ${groups.map(([k, ms]) => `<h3>${KIND_LABEL[k]}</h3>${ms.map(card).join("")}`).join("")}`;
   app.querySelectorAll("[data-start]").forEach((b) => (b.onclick = () => loadForm(pMachine(b.dataset.start))));
   app.querySelectorAll("[data-finish]").forEach((b) => (b.onclick = () => finishForm(prod.running.find((l) => l.key === b.dataset.finish))));
@@ -704,21 +712,27 @@ async function renderFloor() {
 }
 
 function loadForm(m) {
-  const items = m.kind === "line" ? prod.cfg.items : prod.cfg.items.filter((i) => m.cap[i.id]);
-  openSheet(`<h2>${m.kind === "line" ? "Hang a batch" : `Start load · ${esc(m.id)}`}</h2>
-    <p class="muted">${esc(m.name)}${m.kind === "line" ? "" : ` · ${m.minutes} min`}</p>
+  const iron = m.kind === "iron";
+  const items = m.kind === "line" || (iron && !Object.keys(m.cap).length) ? prod.cfg.items : prod.cfg.items.filter((i) => m.cap[i.id]);
+  openSheet(`<h2>${m.kind === "line" ? "Hang a batch" : iron ? `Start ironing · ${esc(m.name)}` : `Start load · ${esc(m.id)}`}</h2>
+    <p class="muted">${esc(m.name)}${m.kind === "line" ? ` · about ${Math.round(m.minutes / 6) / 10} h, then ${m.finishMinutes || prod.cfg.machines.find((x) => x.kind === "dry")?.finishMinutes || 20} min in a dryer` : iron ? "" : ` · ${m.minutes} min`}</p>
     ${photoField("ld", "1. Photo of the load", "Take photo of load")}
     <label class="f">2. What is in it</label>
-    <div class="qgrid">${items.map((i) => `<label class="qrow"><span>${esc(i.name)}${m.cap[i.id] ? `<br><small class="muted">full load ${m.cap[i.id]}</small>` : ""}</span>
+    <div class="qgrid">${items.map((i) => `<label class="qrow"><span>${esc(i.name)}${m.cap[i.id] ? `<br><small class="muted">${iron ? `${m.cap[i.id]} per hour` : `full load ${m.cap[i.id]}`}</small>` : ""}</span>
       <input type="number" inputmode="numeric" min="0" max="999" class="t q" id="ld_${i.id}" placeholder="0"></label>`).join("")}</div>
-    ${m.kind === "line" ? "" : `<div class="fillbox"><span>How full</span><div class="pbar"><span id="ldBar" style="width:0%"></span></div><b id="ldPct">0%</b></div>`}
-    ${m.kind === "dry" ? `<label class="small-note" style="display:block;margin-top:8px"><input type="checkbox" id="ldFin"> Finishing: these came off the drying lines</label>` : ""}
+    ${iron && Object.keys(m.cap).length ? `<p class="muted" id="ldTime" style="margin-top:8px"></p>` : ""}
+    ${m.kind === "line" || iron ? "" : `<div class="fillbox"><span>How full</span><div class="pbar"><span id="ldBar" style="width:0%"></span></div><b id="ldPct">0%</b></div>`}
+    ${m.kind === "dry" ? `<label class="small-note" style="display:block;margin-top:8px"><input type="checkbox" id="ldFin"> Finishing: these came off the drying lines (${m.finishMinutes || 20} min)</label>` : ""}
     <label class="f" for="ldNote">Note (optional)</label><input id="ldNote" class="t" maxlength="200">
     <p id="ldErr" style="color:var(--red);min-height:1.2em"></p>
     <div class="row"><button class="btn light" data-close>Cancel</button><button class="btn gold" id="ldSave">${m.kind === "line" ? "Hang" : "Start"}</button></div>`, (s) => {
     const read = () => Object.fromEntries(items.map((i) => [i.id, +(s.querySelector("#ld_" + i.id).value || 0)]));
     const upd = () => {
-      if (m.kind === "line") return;
+      if (iron && s.querySelector("#ldTime")) {
+        const mins = Math.round(Object.entries(read()).reduce((a, [k, v]) => a + (m.cap[k] ? v / m.cap[k] : 0), 0) * 60);
+        s.querySelector("#ldTime").textContent = mins ? `At the normal rate this takes about ${mins} min.` : "";
+      }
+      if (m.kind === "line" || iron) return;
       const q = read(), f = Object.entries(q).reduce((a, [k, v]) => a + (m.cap[k] ? v / m.cap[k] : 0), 0), pct = Math.round(f * 100);
       s.querySelector("#ldBar").style.width = Math.min(100, pct) + "%";
       s.querySelector("#ldBar").className = pct > 105 ? "over" : pct < 70 ? "low" : "";
@@ -730,7 +744,7 @@ function loadForm(m) {
       const btn = s.querySelector("#ldSave"); btn.disabled = true;
       try {
         await api("prod/loads", { method: "POST", body: { machine: m.id, items: read(), photo: photo().slipPhoto, note: s.querySelector("#ldNote").value, finishing: !!(s.querySelector("#ldFin") || {}).checked } });
-        toast(m.kind === "line" ? "Batch hung" : `${m.id} started`); $("#sheet").classList.add("hidden"); renderFloor();
+        toast(m.kind === "line" ? "Batch hung" : iron ? "Ironing started" : `${m.id} started`); $("#sheet").classList.add("hidden"); renderFloor();
       } catch (e) { s.querySelector("#ldErr").textContent = e.message; btn.disabled = false; }
     };
   });
@@ -740,7 +754,7 @@ function loadForm(m) {
 function finishForm(l) {
   if (!l) return;
   const m = pMachine(l.machine) || { name: l.machineName, kind: l.kind };
-  openSheet(`<h2>${m.kind === "line" ? "Take down" : `Finish · ${esc(l.machine)}`}</h2>
+  openSheet(`<h2>${m.kind === "line" ? "Take down" : m.kind === "iron" ? "Ironing finished" : `Finish · ${esc(l.machine)}`}</h2>
     <p class="muted">${esc(itemsText(l.items))} · started ${hm(l.startedAt)} by ${esc(l.startedBy)}</p>
     ${photoField("fn", "Photo coming out (optional)", "Take photo")}
     <label class="f" for="fnNote">Note (optional — e.g. stains, damage, still damp)</label><input id="fnNote" class="t" maxlength="200">
@@ -774,10 +788,17 @@ async function renderShift() {
   const loads = all.filter((l) => !l.void);
   const pieces = (l) => Object.values(l.items).reduce((a, b) => a + b, 0);
   const sum = (arr) => arr.reduce((a, l) => a + pieces(l), 0);
-  const wash = loads.filter((l) => l.kind === "wash"), dry = loads.filter((l) => l.kind === "dry"), line = loads.filter((l) => l.kind === "line");
-  const rows = prod.cfg.machines.filter((m) => m.kind !== "line").map((m) => {
+  const wash = loads.filter((l) => l.kind === "wash"), dry = loads.filter((l) => l.kind === "dry"), line = loads.filter((l) => l.kind === "line"), ironed = loads.filter((l) => l.kind === "iron");
+  // ironing: pieces per hour against the normal rate
+  const ironRows = prod.cfg.machines.filter((m) => m.kind === "iron").map((m) => {
+    const ls = ironed.filter((l) => l.machine === m.id && l.endedAt);
+    const hours = ls.reduce((a, l) => a + (l.endedAt - l.startedAt), 0) / 36e5;
+    const target = ls.filter((l) => l.minutes).reduce((a, l) => a + l.minutes, 0) / 60, actual = ls.filter((l) => l.minutes).reduce((a, l) => a + (l.endedAt - l.startedAt), 0) / 36e5;
+    return { m, n: ls.length, pieces: sum(ls), hours, perHour: hours ? Math.round(sum(ls) / hours) : 0, pace: actual ? Math.round((target / actual) * 100) : null };
+  }).filter((r) => r.n || r.m.id === "I01");
+  const rows = prod.cfg.machines.filter((m) => m.kind === "wash" || m.kind === "dry").map((m) => {
     const ls = loads.filter((l) => l.machine === m.id);
-    const busy = ls.reduce((a, l) => a + ((l.endedAt || Math.min(now, l.startedAt + m.minutes * 6e4)) - l.startedAt), 0) / 6e4;
+    const busy = ls.reduce((a, l) => a + ((l.endedAt || Math.min(now, l.startedAt + (l.minutes || m.minutes) * 6e4)) - l.startedAt), 0) / 6e4;
     const possible = Math.floor(480 / m.minutes);
     const fills = ls.filter((l) => l.fill !== null);
     const fill = fills.length ? Math.round((fills.reduce((a, l) => a + l.fill, 0) / fills.length) * 100) : null;
@@ -795,7 +816,8 @@ async function renderShift() {
       <div class="tile"><b>${wash.length}</b><span>Wash loads</span></div>
       <div class="tile"><b>${sum(wash)}</b><span>Pieces washed</span></div>
       <div class="tile"><b>${sum(dry)}</b><span>Pieces dried</span></div>
-      <div class="tile"><b>${sum(line)}</b><span>Pieces hung</span></div></div>
+      <div class="tile"><b>${sum(line)}</b><span>Pieces hung</span></div>
+      <div class="tile"><b>${sum(ironed)}</b><span>Pieces ironed</span></div></div>
     ${Object.keys(byItem).length ? `<p class="muted" style="margin:4px">Washed: ${esc(Object.entries(byItem).map(([k, v]) => `${v} ${pItem(k).toLowerCase()}`).join(" · "))}</p>` : ""}
     <h3>Machines this shift (8 hours)</h3>
     <div class="tablewrap"><table class="lntable"><thead><tr><th>Machine</th><th>Loads</th><th>Possible</th><th>Pieces</th><th>Avg full</th><th>Busy</th></tr></thead>
@@ -804,12 +826,17 @@ async function renderShift() {
         <td class="${!live && r.busyPct < 50 ? "slipoff" : ""}">${r.busyH.toFixed(1)} h · ${r.busyPct}%</td></tr>`).join("")}</tbody></table></div>
     ${live ? `<p class="muted small-note">This shift is still running — the figures grow as loads are recorded.</p>` : ""}
     <p class="muted small-note">Possible = how many full cycles fit in 8 hours. Avg full = how full the loads were, against the full-load sizes in Settings (orange under 70%).</p>
+    <h3>Ironing</h3>
+    <div class="tablewrap"><table class="lntable"><thead><tr><th></th><th>Batches</th><th>Pieces</th><th>Hours</th><th>Per hour</th><th>Pace</th></tr></thead>
+      <tbody>${ironRows.map((r) => `<tr><td>${esc(r.m.name)}</td><td>${r.n}</td><td>${r.pieces}</td><td>${r.hours.toFixed(1)}</td><td>${r.perHour}</td>
+        <td class="${r.pace !== null && r.pace < 80 ? "slipoff" : ""}">${r.pace === null ? "–" : r.pace + "%"}</td></tr>`).join("")}</tbody></table></div>
+    <p class="muted small-note">Pace = time it should take at the normal rate (e.g. 20 covers, 25 sheets or 60 pillowcases an hour) against the time it took. 100% = on target; orange under 80%.</p>
     <h3>By person</h3>
     ${Object.keys(people).length ? `<div class="tablewrap"><table class="lntable"><thead><tr><th></th><th>Loads started</th><th>Pieces</th></tr></thead>
       <tbody>${Object.entries(people).sort((a, b) => b[1].loads - a[1].loads).map(([k, p]) => `<tr><td>${esc(k)}</td><td>${p.loads}</td><td>${p.pieces}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">Nothing recorded this shift.</p>`}
     <h3>Every load</h3>
     ${all.length ? all.map((l) => `<div class="card lload ${l.void ? "void" : ""}"><div class="mhead"><div>
-        <b>${esc(l.machine === "LINES" ? "Lines" : l.machine)}</b> · ${hm(l.startedAt)}–${l.endedAt ? hm(l.endedAt) : "running"} · ${esc(l.startedBy)}${l.finishing ? " · finishing" : ""}
+        <b>${esc(l.kind === "line" ? "Lines" : l.kind === "iron" ? (pMachine(l.machine)?.name || l.machine) : l.machine)}</b> · ${hm(l.startedAt)}–${l.endedAt ? hm(l.endedAt) : "running"} · ${esc(l.startedBy)}${l.finishing ? " · finishing" : ""}
         <div class="small-note">${esc(itemsText(l.items))}${l.fill !== null ? ` · ${Math.round(l.fill * 100)}% full` : ""}</div>
         ${l.note ? `<div class="muted small-note">${esc(l.note)}</div>` : ""}
         ${l.void ? `<div class="small-note neg">Cancelled by ${esc(l.void.by)}: ${esc(l.void.why)}</div>` : ""}</div>
@@ -835,13 +862,14 @@ async function renderMachineSetup(box) {
   const items = prod.cfg.items.map((i) => ({ ...i }));
   const ms = prod.cfg.machines.map((m) => ({ ...m, cap: { ...m.cap } }));
   const draw = () => {
-    box.innerHTML = `<p class="muted small-note" style="margin:0 0 8px">Full load = how many of one item fill the machine on its own. Used to show how full each load is.</p>
+    box.innerHTML = `<p class="muted small-note" style="margin:0 0 8px">Washers and dryers: full load = how many of one item fill the machine on its own. Dryers: "finish" = minutes for towels and covers that come off the lines. Lines: how long a batch hangs. Ironing: pieces per hour.</p>
       ${ms.map((m, i) => `<div class="mset"><div class="setrow"><input class="t" data-mid="${i}" value="${esc(m.id)}" maxlength="10" style="flex:0 0 80px">
         <input class="t" data-mn="${i}" value="${esc(m.name)}" maxlength="40">
-        <select class="t" data-mk="${i}" style="flex:0 0 120px">${Object.entries({ wash: "Washer", dry: "Dryer", line: "Lines" }).map(([k, v]) => `<option value="${k}" ${m.kind === k ? "selected" : ""}>${v}</option>`).join("")}</select>
-        ${m.kind === "line" ? "" : `<span class="rin" style="flex:0 0 110px"><input class="t" data-mm="${i}" type="number" min="10" max="300" value="${m.minutes}"> min</span>`}
+        <select class="t" data-mk="${i}" style="flex:0 0 120px">${Object.entries({ wash: "Washer", dry: "Dryer", line: "Lines", iron: "Ironing" }).map(([k, v]) => `<option value="${k}" ${m.kind === k ? "selected" : ""}>${v}</option>`).join("")}</select>
+        ${m.kind === "iron" ? "" : `<span class="rin" style="flex:0 0 ${m.kind === "line" ? 150 : 110}px"><input class="t" data-mm="${i}" type="number" min="10" max="${m.kind === "line" ? 1440 : 300}" value="${m.minutes}"> min${m.kind === "line" ? " on line" : ""}</span>`}
+        ${m.kind === "dry" ? `<span class="rin" style="flex:0 0 150px"><input class="t" data-mf="${i}" type="number" min="5" max="120" value="${m.finishMinutes || 20}"> min finish</span>` : ""}
         <button class="btn light small" data-mx="${i}" title="Remove">✕</button></div>
-        ${m.kind === "line" ? "" : `<div class="capgrid">${items.map((it) => `<label><span>${esc(it.name)}</span><input class="t" type="number" min="0" max="999" data-mc="${i}:${esc(it.id)}" value="${m.cap[it.id] || ""}" placeholder="–"></label>`).join("")}</div>`}</div>`).join("")}
+        ${m.kind === "line" ? "" : `${m.kind === "iron" ? `<p class="muted small-note" style="margin:4px 0">Pieces per hour (leave empty if there is no normal rate)</p>` : ""}<div class="capgrid">${items.map((it) => `<label><span>${esc(it.name)}</span><input class="t" type="number" min="0" max="999" data-mc="${i}:${esc(it.id)}" value="${m.cap[it.id] || ""}" placeholder="–"></label>`).join("")}</div>`}</div>`).join("")}
       <button class="btn light small" id="mAdd">+ Add machine</button>
       <p class="f" style="margin-top:12px">Items washed</p>
       ${items.map((it, i) => `<div class="setrow"><input class="t" data-in="${i}" value="${esc(it.name)}" maxlength="40"><button class="btn light small" data-ix="${i}">✕</button></div>`).join("")}
@@ -853,6 +881,7 @@ async function renderMachineSetup(box) {
       box.querySelectorAll("[data-mn]").forEach((x) => (ms[+x.dataset.mn].name = x.value));
       box.querySelectorAll("[data-mk]").forEach((x) => (ms[+x.dataset.mk].kind = x.value));
       box.querySelectorAll("[data-mm]").forEach((x) => (ms[+x.dataset.mm].minutes = +x.value));
+      box.querySelectorAll("[data-mf]").forEach((x) => (ms[+x.dataset.mf].finishMinutes = +x.value));
       box.querySelectorAll("[data-mc]").forEach((x) => { const [i, k] = x.dataset.mc.split(":"); ms[+i].cap[k] = +x.value || 0; });
       box.querySelectorAll("[data-in]").forEach((x) => (items[+x.dataset.in].name = x.value));
     };

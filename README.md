@@ -38,11 +38,13 @@ After their first login, everyone chooses their own PIN. After changing `STAFF_P
 - To start a load: tap the machine → photo of the load → how many of each item. The app shows how full the load is against the full-load sizes; more than a full load needs a note. Dryers have a tick box for "finishing" towels and covers that came off the lines.
 - Tap **Finish** (or **Take down** on the lines) when it comes out; a photo and a note (stains, damage) are optional.
 - **Shift report**: per shift (Morning 07–15, Afternoon 15–23, Night 23–07): wash loads, pieces washed/dried/hung, per machine loads vs possible in 8 hours, how full the loads were and hours busy, per person, and every load with its photos. A manager can cancel a wrong load with a reason (it stays listed).
-- Machines, cycle times and full-load sizes are set under **Settings → Laundry machines**.
+- **Drying lines**: each batch shows when it has hung long enough (3 hours by default), then goes to a dryer to finish (tick "finishing", 20 minutes).
+- **Ironing**: roller ironer (20 covers, 25 sheets or 60 pillowcases an hour) and hand irons as backup. Start a batch, tap Finished; the shift report shows pieces per hour and pace against the normal rate.
+- Machines, cycle times, full-load sizes, time on the line, finishing time and ironing rates are set under **Settings → Laundry machines**.
 
 ## Later
 
-Ironing and total stock counts.
+Total stock counts.
 
 ## Running it locally
 
