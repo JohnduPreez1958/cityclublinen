@@ -366,3 +366,27 @@ h3 { margin: 18px 4px 8px; }
 .slipgrid.ret .sg-h, .slipgrid.ret .sg-r { grid-template-columns: 1fr 34px 62px 62px 62px; gap: 6px; }
 .slipgrid.ret .sg-h span { font-size: 11px; line-height: 1.15; }
 .slipgrid.ret .out { text-align: center; color: var(--muted); font-weight: 600; }
+
+/* ---------- laundry machines */
+.mcard { padding: 12px 14px; }
+.mcard.busy { border-left: 5px solid var(--blue, #2f6fb3); }
+.mcard.late { border-left: 5px solid var(--red); background: #fff5f4; }
+.mcard.free { border-left: 5px solid #c8c3b8; }
+.mhead { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.pbar { height: 8px; background: #ece8df; border-radius: 6px; overflow: hidden; margin-top: 8px; flex: 1; }
+.pbar span { display: block; height: 100%; background: #3b8b5a; }
+.pbar span.over { background: var(--red); }
+.pbar span.low { background: #e9a15f; }
+.mcard.late .pbar span { background: var(--red); }
+.fillbox { display: flex; align-items: center; gap: 10px; margin-top: 10px; font-size: 14px; }
+.fillbox .pbar { margin: 0; }
+.lload.void { opacity: .55; }
+.lthumb { height: 48px; width: 48px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); cursor: pointer; }
+.mset { border-bottom: 1px solid var(--line); padding-bottom: 10px; margin-bottom: 10px; }
+.capgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 6px; }
+.capgrid label { display: flex; flex-direction: column; font-size: 12px; color: var(--muted); }
+.capgrid input.t { padding: 8px; }
+#tabs button .lbl { white-space: nowrap; }
+.mline.ready { background: #eef8f0; border-radius: 8px; padding-left: 6px; }
+.ok { color: #2f7a47; }
+.warnline.green { background: #eaf6ee; color: #23643a; border: 1px solid #bfe2c9; }
