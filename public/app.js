@@ -204,9 +204,10 @@ function lnTotals(sheet) {
       if (d) backDiff[k] = (backDiff[k] || 0) + d;
     }
   }
-  return { issued, dirty, clean, missing, unexplained, requested, slipDiff, slips, noSlip, slipBack, backDiff, backSlips };
+  const lateSlips = (sheet.issues || []).filter((e) => e.late).length;
+  return { issued, dirty, clean, missing, unexplained, requested, slipDiff, slips, noSlip, slipBack, backDiff, backSlips, lateSlips };
 }
-const slipBadge = (t) => (Object.keys(t.slipDiff).length ? `<span class="badge b-slip">Slip ≠ issued</span>` : "") + (Object.keys(t.backDiff).length ? `<span class="badge b-slip">Slip ≠ returned</span>` : "") + (t.noSlip ? `<span class="badge b-waiting">No slip</span>` : "");
+const slipBadge = (t) => (t.lateSlips ? `<span class="badge b-out">Late checkout slip</span>` : "") + (Object.keys(t.slipDiff).length ? `<span class="badge b-slip">Slip ≠ issued</span>` : "") + (Object.keys(t.backDiff).length ? `<span class="badge b-slip">Slip ≠ returned</span>` : "") + (t.noSlip ? `<span class="badge b-waiting">No slip</span>` : "");
 function lnStatus(s) {
   const t = lnTotals(s), u = lnSum(t.unexplained), pend = s.missing.filter((m) => m.status === "pending").length;
   const sb = slipBadge(t), pb = pend ? `<span class="badge b-waiting">${pend} to check</span>` : "";
@@ -241,6 +242,7 @@ async function renderLinen() {
     if (s.returns.length) tot.unexplained += Math.max(0, lnSum(t.unexplained));
   }
   const out = list.filter((s) => !s.returns.length).length;
+  const lateN = list.filter((s) => lnTotals(s).lateSlips).length;
   const slipOff = list.filter((s) => { const t = lnTotals(s); return Object.keys(t.slipDiff).length || Object.keys(t.backDiff).length || t.noSlip; }).length;
   app.innerHTML = `${head}
     <div class="filters">
@@ -253,6 +255,7 @@ async function renderLinen() {
       <div class="tile"><b>${tot.missing}</b><span>Reported missing</span></div>
       <div class="tile ${tot.unexplained ? "bad" : ""}"><b>${tot.unexplained}</b><span>Unexplained</span></div>
     </div>
+    ${lateN ? `<p class="warnline red" style="margin:4px 0 8px">${lateN} housekeeper${lateN === 1 ? "'s checkout slip was" : "s' checkout slips were"} late (after ${esc((linen.cfg.slipTimes || {}).checkoutBy || "11:30")}).</p>` : ""}
     ${slipOff ? `<p class="warnline amber" style="margin:4px 0 8px">${slipOff} sheet${slipOff === 1 ? "" : "s"} where the count is not the same as her slip (issued or returned), or there was no slip. Open ${slipOff === 1 ? "it" : "them"} to check.</p>` : ""}
     ${out ? `<p class="muted" style="margin:4px">${out} housekeeper${out === 1 ? " has" : "s have"} not returned linen yet.</p>` : ""}
     <button class="btn gold block" id="lnIssue" style="margin:8px 0 14px">+ Issue linen to a housekeeper</button>
@@ -313,8 +316,15 @@ function wirePhoto(s, p, after) {
   };
   return () => ({ slipPhoto: st.photo, noSlip: g("No").checked, has: !!st.photo });
 }
-function issueFields(p) {
-  return `${photoField(p, "1. Photo of her slip")}
+const SLIPK = { checkout: "Checkout slip", stay: "Stay-over slip" };
+function issueFields(p, kind) {
+  const t = linen.cfg.slipTimes || { checkoutBy: "11:30", stayFrom: "15:30" };
+  return `<label class="f">Which slip is it?</label>
+    <div class="seg slipkind" id="${p}Kind" data-kind="${kind || ""}">
+      <button type="button" data-k="checkout" class="${kind === "checkout" ? "on" : ""}">Checkout slip<small>due by ${esc(t.checkoutBy)}</small></button>
+      <button type="button" data-k="stay" class="${kind === "stay" ? "on" : ""}">Stay-over slip<small>linen from ${esc(t.stayFrom)}</small></button></div>
+    <p id="${p}KindNote" class="warnline red hidden" style="margin-top:6px"></p>
+    ${photoField(p, "1. Photo of her slip")}
     <label class="f">2. Count it: what the slip asks for, and what you hand over</label>
     <div class="slipgrid"><div class="sg-h"><span></span><span>On her slip</span><span>Handed over</span></div>
       ${lnTypes().map((t) => `<div class="sg-r" id="${p}R_${t.id}"><span>${esc(t.name)}</span>
@@ -340,7 +350,23 @@ function wireIssueFields(s, p) {
   s.querySelectorAll(".slipgrid input").forEach((x) => (x.oninput = check));
   g("Same").onclick = () => { for (const t of lnTypes()) g("I_" + t.id).value = g("Q_" + t.id).value; check(); };
   photo = wirePhoto(s, p, check);
+  // checkout or stay-over slip; warn straight away if a checkout slip is late
+  const kindBox = g("Kind"), times = linen.cfg.slipTimes || { checkoutBy: "11:30", stayFrom: "15:30" };
+  const nowHM = () => new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "Africa/Johannesburg" });
+  const kindNote = () => {
+    const k = kindBox.dataset.kind, t = nowHM(), n = g("KindNote");
+    const msg = k === "checkout" && t > times.checkoutBy ? `It is ${t} — this checkout slip is late (due by ${times.checkoutBy}). It will be marked late.`
+      : k === "stay" && t < times.stayFrom ? `It is ${t} — stay-over linen is normally only handed out from ${times.stayFrom}.` : "";
+    n.textContent = msg; n.classList.toggle("hidden", !msg); n.className = "warnline " + (k === "checkout" ? "red" : "amber") + (msg ? "" : " hidden");
+  };
+  kindBox.querySelectorAll("[data-k]").forEach((b) => (b.onclick = () => {
+    kindBox.dataset.kind = b.dataset.k;
+    kindBox.querySelectorAll("[data-k]").forEach((x) => x.classList.toggle("on", x === b));
+    kindNote();
+  }));
+  kindNote();
   return () => ({
+    slipKind: kindBox.dataset.kind || null,
     slipPhoto: photo().slipPhoto, noSlip: photo().noSlip,
     requested: Object.fromEntries(lnTypes().map((t) => [t.id, +(g("Q_" + t.id).value || 0)])),
     items: Object.fromEntries(lnTypes().map((t) => [t.id, +(g("I_" + t.id).value || 0)])),
@@ -364,7 +390,7 @@ function lnIssueForm() {
       <p class="muted small-note">She is added to the list for next time. A manager can see who added her under Settings.</p></div>
     <label class="f" for="liB">Building</label>
     <select id="liB" class="t"><option value="">Choose…</option>${linen.cfg.buildings.map((b) => `<option>${esc(b)}</option>`).join("")}</select>
-    ${issueFields("is")}
+    ${issueFields("is", "checkout")}
     <label class="f" for="liNote">Note (optional)</label><input id="liNote" class="t" maxlength="200">
     <p id="liErr" style="color:var(--red);min-height:1.2em"></p>
     <div class="row"><button class="btn light" data-close>Cancel</button><button class="btn gold" id="liSave">Issue</button></div>`, (s) => {
@@ -404,7 +430,7 @@ function lnDetail(sheet) {
   const ids = lnTypes().map((x) => x.id).filter((id) => [t.issued, t.dirty, t.clean, t.missing, t.unexplained, t.requested, t.slipBack].some((o) => o[id]));
   const hasSlip = t.slips > 0;
   const hasBack = t.backSlips > 0;
-  const slipPhotos = [...sheet.issues.filter((e) => e.slipPhoto).map((e, i) => ({ ...e, lbl: i ? "Extra issue slip" : "Issue slip" })),
+  const slipPhotos = [...sheet.issues.filter((e) => e.slipPhoto).map((e, i) => ({ ...e, lbl: (e.slipKind ? SLIPK[e.slipKind] : i ? "Extra issue slip" : "Issue slip") + (e.late ? " · LATE" : "") })),
     ...sheet.returns.filter((e) => e.slipPhoto).map((e) => ({ ...e, lbl: "Return slip" }))];
   const canEdit = !sheet.approved || mgr;
   const row = (id) => {
@@ -421,6 +447,7 @@ function lnDetail(sheet) {
       <tfoot><tr><td>Total</td>${hasSlip ? `<td>${lnSum(t.requested)}</td>` : ""}<td>${lnSum(t.issued)}</td>${hasBack ? `<td>${lnSum(t.slipBack)}</td>` : ""}<td>${lnSum(t.dirty)}</td><td>${lnSum(t.clean)}</td><td>${lnSum(t.missing)}</td><td>${sheet.returns.length ? lnSum(t.unexplained) : "–"}</td></tr></tfoot></table></div>
     ${Object.keys(t.slipDiff).length ? `<p class="warnline amber">Handed over is not the same as her slip: ${Object.entries(t.slipDiff).map(([k, d]) => `${esc(lnName(k))} ${d > 0 ? "+" : ""}${d}`).join(", ")}. Check the slip photo${sheet.issues.some((e) => e.note) ? ` · Note: ${sheet.issues.filter((e) => e.note).map((e) => esc(e.note)).join("; ")}` : ""}.</p>` : ""}
     ${Object.keys(t.backDiff).length ? `<p class="warnline amber">Counted back is not the same as her slip: ${Object.entries(t.backDiff).map(([k, d]) => `${esc(lnName(k))} ${d > 0 ? "+" : ""}${d}`).join(", ")} (− means fewer counted than she wrote). Check the return slip photo${sheet.returns.some((e) => e.note) ? ` · Note: ${sheet.returns.filter((e) => e.note).map((e) => esc(e.note)).join("; ")}` : ""}.</p>` : ""}
+    ${sheet.issues.filter((e) => e.late).map((e) => `<p class="warnline red">Checkout slip came in late, at ${esc(e.slipAt)} (due by ${esc((linen.cfg.slipTimes || {}).checkoutBy || "11:30")}).</p>`).join("")}
     ${t.noSlip ? `<p class="warnline amber">Linen was handed over or returned without a slip${t.noSlip > 1 ? ` (${t.noSlip} times)` : ""}.</p>` : ""}
     ${slipPhotos.length ? `<div class="sliprow">${slipPhotos.map((e) => `<button class="slipbtn" data-ph="${esc(e.slipPhoto)}"><img src="${photoUrl(e.slipPhoto)}" alt="">${e.lbl} · ${new Date(e.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</button>`).join("")}</div>` : ""}
     ${sheet.returns.length ? "" : `<p class="muted small-note">Unexplained shows once the linen has been counted back.</p>`}
@@ -455,7 +482,7 @@ function lnDetail(sheet) {
 
 function lnMoreForm(sheet, act) {
   openSheet(`<h2>Add more linen</h2><p class="muted">${esc(sheet.hkName)} · ${esc(sheet.ref)}</p>
-    ${issueFields("mo")}
+    ${issueFields("mo", "stay")}
     <label class="f" for="qNote">Note (optional)</label><input id="qNote" class="t" maxlength="200">
     <p id="qErr" style="color:var(--red);min-height:1.2em"></p>
     <div class="row"><button class="btn light" id="qBack">Back</button><button class="btn gold" id="qSave">Save</button></div>`, (s) => {
@@ -561,17 +588,17 @@ async function renderLinenMonth(head) {
   }
   const sheets = linen.report.sheets;
   const groups = { building: {}, hk: {}, type: {} };
-  const blank = () => ({ issued: 0, back: 0, missing: 0, unexplained: 0, cost: 0, sheets: 0, open: 0, slipOff: 0 });
+  const blank = () => ({ issued: 0, back: 0, missing: 0, unexplained: 0, cost: 0, sheets: 0, open: 0, slipOff: 0, late: 0 });
   let all = blank();
   for (const s of sheets) {
     const t = lnTotals(s);
     const add = (g, key) => {
       const o = (g[key] = g[key] || blank());
-      o.sheets++; if (!s.approved) o.open++; if (off) o.slipOff++;
+      o.sheets++; if (!s.approved) o.open++; if (off) o.slipOff++; o.late += t.lateSlips;
     };
     const off = Object.keys(t.slipDiff).length || Object.keys(t.backDiff).length || t.noSlip;
     add(groups.building, s.building); add(groups.hk, s.hkName);
-    all.sheets++; if (!s.approved) all.open++; if (off) all.slipOff++;
+    all.sheets++; if (!s.approved) all.open++; if (off) all.slipOff++; all.late += t.lateSlips;
     for (const id of new Set([...Object.keys(t.issued), ...Object.keys(t.unexplained)])) {
       const issued = t.issued[id] || 0, back = (t.dirty[id] || 0) + (t.clean[id] || 0), miss = t.missing[id] || 0;
       const un = s.returns.length ? Math.max(0, t.unexplained[id] || 0) : 0;
@@ -584,8 +611,8 @@ async function renderLinenMonth(head) {
   }
   const table = (title, g, slipCol) => {
     const rows = Object.entries(g).sort((a, b) => (b[1].unexplained + b[1].missing) - (a[1].unexplained + a[1].missing));
-    return `<h3>${title}</h3>${rows.length ? `<div class="tablewrap"><table class="lntable"><thead><tr><th></th><th>Issued</th><th>Back</th><th>Missing</th><th>Unexplained</th><th>Lost value</th>${slipCol ? "<th>Sheets ≠ slip</th>" : ""}</tr></thead>
-      <tbody>${rows.map(([k, o]) => `<tr><td>${esc(k)}</td><td>${o.issued}</td><td>${o.back}</td><td>${o.missing}</td><td class="${o.unexplained ? "neg" : ""}">${o.unexplained}</td><td>${rand(o.cost)}</td>${slipCol ? `<td class="${o.slipOff ? "slipoff" : ""}">${o.slipOff}</td>` : ""}</tr>`).join("")}</tbody></table></div>` : `<p class="muted">Nothing this month.</p>`}`;
+    return `<h3>${title}</h3>${rows.length ? `<div class="tablewrap"><table class="lntable"><thead><tr><th></th><th>Issued</th><th>Back</th><th>Missing</th><th>Unexplained</th><th>Lost value</th>${slipCol ? "<th>Sheets ≠ slip</th><th>Late checkout slips</th>" : ""}</tr></thead>
+      <tbody>${rows.map(([k, o]) => `<tr><td>${esc(k)}</td><td>${o.issued}</td><td>${o.back}</td><td>${o.missing}</td><td class="${o.unexplained ? "neg" : ""}">${o.unexplained}</td><td>${rand(o.cost)}</td>${slipCol ? `<td class="${o.slipOff ? "slipoff" : ""}">${o.slipOff}</td><td class="${o.late ? "neg" : ""}">${o.late}</td>` : ""}</tr>`).join("")}</tbody></table></div>` : `<p class="muted">Nothing this month.</p>`}`;
   };
   app.innerHTML = `${head}
     <div class="filters"><input type="month" id="lnMonth" class="t" value="${esc(linen.month)}" style="max-width:190px"></div>
@@ -595,7 +622,7 @@ async function renderLinenMonth(head) {
       <div class="tile ${all.unexplained ? "bad" : ""}"><b>${all.unexplained}</b><span>Unexplained</span></div>
       <div class="tile"><b>${rand(all.cost)}</b><span>Lost value</span></div>
     </div>
-    <p class="muted" style="margin:4px">${all.sheets} sheets · ${all.open} not yet approved · ${all.slipOff} where a count was not the same as her slip (issued or returned), or no slip. Lost value = unexplained + accepted missing × replacement cost (set in Settings).</p>
+    <p class="muted" style="margin:4px">${all.sheets} sheets · ${all.open} not yet approved · ${all.slipOff} where a count was not the same as her slip (issued or returned), or no slip · ${all.late} late checkout slip${all.late === 1 ? "" : "s"}. Lost value = unexplained + accepted missing × replacement cost (set in Settings).</p>
     ${table("By building", groups.building, true)}${table("By housekeeper", groups.hk, true)}${table("By linen type", groups.type)}
     <button class="btn light" onclick="window.print()" style="margin-top:12px">Print / save as PDF</button>`;
   wireLinenHead();
@@ -621,6 +648,9 @@ function renderLinenSetup(head) {
         ${h.addedBy ? `<p class="muted small-note" style="margin:-4px 0 10px 4px">Added on the day by ${esc(h.addedBy)}, ${new Date(h.addedAt).toLocaleDateString([], { day: "numeric", month: "short" })} — check her name and building</p>` : ""}`).join("")}
         <button class="btn light small" id="hAdd">+ Add housekeeper</button></div>
       <p class="muted small-note">Housekeepers who leave: untick "Working" (their old sheets stay in the reports).</p>
+      <h3>Slip times</h3>
+      <div class="card"><div class="setrow"><label class="small-note" style="flex:1">Checkout slip due by<input class="t" type="time" id="stCo" value="${esc((linen.cfg.slipTimes || {}).checkoutBy || "11:30")}"></label>
+        <label class="small-note" style="flex:1">Stay-over linen from<input class="t" type="time" id="stSo" value="${esc((linen.cfg.slipTimes || {}).stayFrom || "15:30")}"></label></div></div>
       <h3>Laundry machines</h3><div class="card" id="machineSetup"><p class="muted">Loading…</p></div>
       <h3>Staff logins</h3><div class="card" id="staffLogins"><p class="muted">Loading…</p></div>
       <p id="sErr" style="color:var(--red);min-height:1.2em"></p>
@@ -641,7 +671,7 @@ function renderLinenSetup(head) {
     $("#sSave").onclick = async () => {
       sync();
       try {
-        linen.cfg = await api("config", { method: "POST", body: { types, housekeepers: hks } });
+        linen.cfg = await api("config", { method: "POST", body: { types, housekeepers: hks, slipTimes: { checkoutBy: $("#stCo").value, stayFrom: $("#stSo").value } } });
         toast("Settings saved"); state.tab = "day"; render();
       } catch (e) { $("#sErr").textContent = e.message; }
     };

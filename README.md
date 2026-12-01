@@ -5,7 +5,8 @@ A separate app (not part of maintenance) that tracks the linen each housekeeper 
 ## How a day works
 
 1. **Morning – Issue linen.** Laundry staff tap **+ Issue linen**, choose the housekeeper and building, **take a photo of her slip**, and enter two counts per linen type: what her slip asks for and what is handed over. Any difference is shown straight away and flagged for the manager (with the note why, e.g. not enough stock). "No slip today" is allowed but flagged too. The app gives the sheet a reference (e.g. ALB-001).
-2. **During the day.** If she needs more, open her sheet → **Add more linen**. Missing or damaged linen is reported per apartment → **Report missing**.
+2. **Two slips.** Each issue is marked as the **checkout slip** (due at the office by 11:30) or the **stay-over slip** (linen from 15:30). A checkout slip after 11:30 is marked **late** on the sheet, on Daily sheets and in the Month report (per housekeeper and building). The stay-over slip goes on the same sheet with **Add more linen**. Both times can be changed in Settings.
+3. **During the day.** If she needs more, open her sheet → **Add more linen**. Missing or damaged linen is reported per apartment → **Report missing**.
 3. **Afternoon – Record return.** Photograph her slip (with the returned part filled in), enter what her slip says she returned, and count the dirty and unused clean linen yourself. Any difference is flagged at once. Shortages she lists go in **Report missing**, per apartment.
 4. The app works out **Unexplained = issued − dirty back − clean back − reported missing**.
 5. **A manager** accepts or rejects each missing report and **approves** the sheet.
