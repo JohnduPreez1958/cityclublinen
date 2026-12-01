@@ -390,3 +390,8 @@ h3 { margin: 18px 4px 8px; }
 .mline.ready { background: #eef8f0; border-radius: 8px; padding-left: 6px; }
 .ok { color: #2f7a47; }
 .warnline.green { background: #eaf6ee; color: #23643a; border: 1px solid #bfe2c9; }
+.seg.slipkind { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.seg.slipkind button { display: flex; flex-direction: column; align-items: center; padding: 10px 6px; border: 1px solid var(--line); border-radius: 10px; background: #fff; font-weight: 600; }
+.seg.slipkind button small { font-weight: 400; color: var(--muted); font-size: 12px; }
+.seg.slipkind button.on { background: var(--gold, #c0954a); border-color: var(--gold, #c0954a); color: #1d1d1d; }
+.seg.slipkind button.on small { color: #3b3020; }
