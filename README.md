@@ -13,6 +13,14 @@ A separate app (not part of maintenance) that tracks the linen each housekeeper 
 
 Nothing is ever deleted. A mistake is fixed by a manager with **Correction** (e.g. −2 pillowcases) plus a reason, and every step is listed under **History**.
 
+## Online slips (housekeepers' phones)
+
+- A manager creates a phone login for each housekeeper in **Settings → Housekeepers** ("Create phone login", or "Create logins for everyone", then "Print starting PINs"). She chooses her own PIN after the first login.
+- The housekeeper opens the app on her phone, picks her building and sends a **Checkout slip**, **Stay-over slip** or **Return linen** (with shortages per apartment). The time is recorded, so late checkout slips are marked automatically.
+- The laundry sees **Slips waiting** at the top of Daily sheets (it refreshes every minute), taps **Hand over** and enters only what is handed over — or **Count it** for returns. Differences from her slip are flagged as before.
+- The housekeeper sees on her phone what was handed over and counted, and the status of her shortages. She cannot see anyone else's sheets.
+- Paper slips with a photo still work ("Issue linen from a paper slip") for anyone without a phone.
+
 ## Screens
 
 - **Daily sheets** – every housekeeper's sheet for a day, with totals and who still has linen out.
