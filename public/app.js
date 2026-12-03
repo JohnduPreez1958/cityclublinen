@@ -3,7 +3,7 @@ const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 const state = { token: localStorage.getItem("ccl_token"), user: null, tab: "day" };
-const linen = { cfg: null, sheets: null, date: null, building: "", month: null, report: null };
+const linen = { timer: null, cfg: null, sheets: null, date: null, building: "", month: null, report: null };
 
 async function api(path, opts = {}) {
   const res = await fetch("/api/" + path, {
@@ -92,6 +92,10 @@ function render() {
   }
   $("#banner").innerHTML = linen.cfg.demo
     ? `<div class="warn"><b>Test mode:</b> demo PINs are switched on. Set your own staff PINs in Netlify before real use.</div>` : "";
+  if (state.user.role === "housekeeper") {
+    $("#tabs").innerHTML = ""; document.body.classList.remove("navtop");
+    return renderMine();
+  }
   const mgr = state.user.role === "manager";
   const tabs = [["day", ICON.day, "Daily sheets"], ["issue", ICON.plus, "Issue linen"], ["floor", ICON.floor, "Machines"], ["shift", ICON.shift, "Shift report"], ["month", ICON.month, "Month report"]];
   if (mgr) tabs.push(["setup", ICON.setup, "Settings"]);
@@ -100,9 +104,11 @@ function render() {
     <span class="ico">${icon}</span><span class="lbl">${label}</span></button>`).join("");
   document.querySelectorAll("#tabs button").forEach((b) => (b.onclick = () => {
     if (b.dataset.tab === "issue") return lnIssueForm();
-    state.tab = b.dataset.tab; render(); window.scrollTo(0, 0);
+    state.tab = b.dataset.tab; if (state.tab === "day") linen.sheets = null; // always fresh (new slips from phones)
+    render(); window.scrollTo(0, 0);
   }));
   if (state.tab !== "floor") clearInterval(prod.timer);
+  if (state.tab !== "day") clearInterval(linen.timer);
   if (state.tab === "floor") return renderFloor();
   if (state.tab === "shift") return renderShift();
   if (state.tab === "month") return renderLinenMonth("");
@@ -210,8 +216,10 @@ function lnTotals(sheet) {
 const slipBadge = (t) => (t.lateSlips ? `<span class="badge b-out">Late checkout slip</span>` : "") + (Object.keys(t.slipDiff).length ? `<span class="badge b-slip">Slip ≠ issued</span>` : "") + (Object.keys(t.backDiff).length ? `<span class="badge b-slip">Slip ≠ returned</span>` : "") + (t.noSlip ? `<span class="badge b-waiting">No slip</span>` : "");
 function lnStatus(s) {
   const t = lnTotals(s), u = lnSum(t.unexplained), pend = s.missing.filter((m) => m.status === "pending").length;
-  const sb = slipBadge(t), pb = pend ? `<span class="badge b-waiting">${pend} to check</span>` : "";
+  const wt = (s.requests || []).filter((r) => !r.handledAt).length;
+  const sb = (wt ? `<span class="badge b-waiting">${wt} slip${wt === 1 ? "" : "s"} waiting</span>` : "") + slipBadge(t), pb = pend ? `<span class="badge b-waiting">${pend} to check</span>` : "";
   if (s.approved) return `<span class="badge b-done">Approved ✓</span>${sb}`;
+  if (!s.issues.length) return sb;
   if (!s.returns.length) return `<span class="badge b-in_progress">Out · ${lnSum(t.issued)} pieces</span>${sb}`;
   if (u > 0) return `<span class="badge b-out">Short ${u}</span>${pb}${sb}`;
   if (u < 0) return `<span class="badge b-waiting">${-u} extra back</span>${sb}`;
@@ -258,7 +266,8 @@ async function renderLinen() {
     ${lateN ? `<p class="warnline red" style="margin:4px 0 8px">${lateN} housekeeper${lateN === 1 ? "'s checkout slip was" : "s' checkout slips were"} late (after ${esc((linen.cfg.slipTimes || {}).checkoutBy || "11:30")}).</p>` : ""}
     ${slipOff ? `<p class="warnline amber" style="margin:4px 0 8px">${slipOff} sheet${slipOff === 1 ? "" : "s"} where the count is not the same as her slip (issued or returned), or there was no slip. Open ${slipOff === 1 ? "it" : "them"} to check.</p>` : ""}
     ${out ? `<p class="muted" style="margin:4px">${out} housekeeper${out === 1 ? " has" : "s have"} not returned linen yet.</p>` : ""}
-    <button class="btn gold block" id="lnIssue" style="margin:8px 0 14px">+ Issue linen to a housekeeper</button>
+    ${waitingSlips(linen.sheets.list)}
+    <button class="btn gold block" id="lnIssue" style="margin:8px 0 14px">+ Issue linen from a paper slip</button>
     ${list.length ? list.map((s) => `<div class="card lncard" data-ln="${s.id}">
         <div class="head"><div><div class="where">${esc(s.hkName)}</div><div class="what">${esc(s.building)}${s.apartments ? ` · ${s.apartments} apartments` : ""}</div></div>
         <div class="muted" style="font-size:13px">${esc(s.ref)}</div></div>
@@ -268,6 +277,11 @@ async function renderLinen() {
   $("#lnDate").onchange = (e) => { if (e.target.value) { linen.date = e.target.value; renderLinen(); } };
   $("#lnB").onchange = (e) => { linen.building = e.target.value; renderLinen(); };
   $("#lnIssue").onclick = () => lnIssueForm();
+  wireWaiting($("#app"), linen.sheets.list);
+  clearInterval(linen.timer);
+  if (linen.date === linen.cfg.today) linen.timer = setInterval(() => { // new slips from phones appear by themselves
+    if (state.tab === "day" && $("#sheet").classList.contains("hidden") && state.user) { linen.sheets = null; renderLinen(); }
+  }, 60000);
   document.querySelectorAll("[data-ln]").forEach((c) => (c.onclick = () => lnDetail(linen.sheets.list.find((s) => s.id === c.dataset.ln))));
 }
 
@@ -445,10 +459,11 @@ function lnDetail(sheet) {
     <div class="tablewrap"><table class="lntable"><thead><tr><th>Linen</th>${hasSlip ? "<th>On slip</th>" : ""}<th>Issued</th>${hasBack ? "<th>Slip: returned</th>" : ""}<th>Dirty back</th><th>Clean back</th><th>Missing</th><th>Unexplained</th></tr></thead>
       <tbody>${ids.map(row).join("")}</tbody>
       <tfoot><tr><td>Total</td>${hasSlip ? `<td>${lnSum(t.requested)}</td>` : ""}<td>${lnSum(t.issued)}</td>${hasBack ? `<td>${lnSum(t.slipBack)}</td>` : ""}<td>${lnSum(t.dirty)}</td><td>${lnSum(t.clean)}</td><td>${lnSum(t.missing)}</td><td>${sheet.returns.length ? lnSum(t.unexplained) : "–"}</td></tr></tfoot></table></div>
-    ${Object.keys(t.slipDiff).length ? `<p class="warnline amber">Handed over is not the same as her slip: ${Object.entries(t.slipDiff).map(([k, d]) => `${esc(lnName(k))} ${d > 0 ? "+" : ""}${d}`).join(", ")}. Check the slip photo${sheet.issues.some((e) => e.note) ? ` · Note: ${sheet.issues.filter((e) => e.note).map((e) => esc(e.note)).join("; ")}` : ""}.</p>` : ""}
-    ${Object.keys(t.backDiff).length ? `<p class="warnline amber">Counted back is not the same as her slip: ${Object.entries(t.backDiff).map(([k, d]) => `${esc(lnName(k))} ${d > 0 ? "+" : ""}${d}`).join(", ")} (− means fewer counted than she wrote). Check the return slip photo${sheet.returns.some((e) => e.note) ? ` · Note: ${sheet.returns.filter((e) => e.note).map((e) => esc(e.note)).join("; ")}` : ""}.</p>` : ""}
+    ${Object.keys(t.slipDiff).length ? `<p class="warnline amber">Handed over is not the same as her slip: ${Object.entries(t.slipDiff).map(([k, d]) => `${esc(lnName(k))} ${d > 0 ? "+" : ""}${d}`).join(", ")}. Check her slip (photo or phone)${sheet.issues.some((e) => e.note) ? ` · Note: ${sheet.issues.filter((e) => e.note).map((e) => esc(e.note)).join("; ")}` : ""}.</p>` : ""}
+    ${Object.keys(t.backDiff).length ? `<p class="warnline amber">Counted back is not the same as her slip: ${Object.entries(t.backDiff).map(([k, d]) => `${esc(lnName(k))} ${d > 0 ? "+" : ""}${d}`).join(", ")} (− means fewer counted than she wrote). Check her return slip${sheet.returns.some((e) => e.note) ? ` · Note: ${sheet.returns.filter((e) => e.note).map((e) => esc(e.note)).join("; ")}` : ""}.</p>` : ""}
     ${sheet.issues.filter((e) => e.late).map((e) => `<p class="warnline red">Checkout slip came in late, at ${esc(e.slipAt)} (due by ${esc((linen.cfg.slipTimes || {}).checkoutBy || "11:30")}).</p>`).join("")}
     ${t.noSlip ? `<p class="warnline amber">Linen was handed over or returned without a slip${t.noSlip > 1 ? ` (${t.noSlip} times)` : ""}.</p>` : ""}
+    ${(sheet.requests || []).length ? `<div class="small-note" style="margin:6px 0">Sent from her phone: ${(sheet.requests || []).map((r) => `${KIND_NAME[r.kind]} ${esc(r.atHM)}${r.late ? " (late)" : ""}${r.handledAt ? " ✓" : " — <b>waiting</b>"}`).join(" · ")}</div>` : ""}
     ${slipPhotos.length ? `<div class="sliprow">${slipPhotos.map((e) => `<button class="slipbtn" data-ph="${esc(e.slipPhoto)}"><img src="${photoUrl(e.slipPhoto)}" alt="">${e.lbl} · ${new Date(e.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</button>`).join("")}</div>` : ""}
     ${sheet.returns.length ? "" : `<p class="muted small-note">Unexplained shows once the linen has been counted back.</p>`}
     ${sheet.missing.length ? `<h3>Missing / damaged by apartment</h3>${sheet.missing.map((m) => `<div class="mline">
@@ -645,8 +660,13 @@ function renderLinenSetup(head) {
       <div class="card">${hks.map((h, i) => `<div class="setrow ${h.active ? "" : "off"}"><input class="t" data-hn="${i}" value="${esc(h.name)}" maxlength="40" placeholder="Name">
         <select class="t" data-hb="${i}"><option value="">Building…</option>${linen.cfg.buildings.map((b) => `<option ${h.building === b ? "selected" : ""}>${esc(b)}</option>`).join("")}</select>
         <label class="small-note"><input type="checkbox" data-ha="${i}" ${h.active ? "checked" : ""}> Working</label></div>
+        ${h.id ? `<div class="hklogin">${!h.hasLogin ? `<button class="btn light small" data-hl="${h.id}">Create phone login</button>`
+          : h.ownPin ? `<span class="badge b-done">Phone login · own PIN set</span> <button class="btn light small" data-hr="${h.id}">Reset PIN</button> <button class="btn light small" data-hd="${h.id}">Remove login</button>`
+          : `<span class="badge b-time">Starting PIN ${esc(h.pin)}</span> <button class="btn light small" data-hd="${h.id}">Remove login</button>`}</div>` : ""}
         ${h.addedBy ? `<p class="muted small-note" style="margin:-4px 0 10px 4px">Added on the day by ${esc(h.addedBy)}, ${new Date(h.addedAt).toLocaleDateString([], { day: "numeric", month: "short" })} — check her name and building</p>` : ""}`).join("")}
-        <button class="btn light small" id="hAdd">+ Add housekeeper</button></div>
+        <button class="btn light small" id="hAdd">+ Add housekeeper</button>
+        <button class="btn light small" id="hAllLogins">Create logins for everyone</button>
+        <button class="btn light small" id="hPrint">Print starting PINs</button></div>
       <p class="muted small-note">Housekeepers who leave: untick "Working" (their old sheets stay in the reports).</p>
       <h3>Slip times</h3>
       <div class="card"><div class="setrow"><label class="small-note" style="flex:1">Checkout slip due by<input class="t" type="time" id="stCo" value="${esc((linen.cfg.slipTimes || {}).checkoutBy || "11:30")}"></label>
@@ -666,6 +686,19 @@ function renderLinenSetup(head) {
     app.querySelectorAll("[data-tx]").forEach((b) => (b.onclick = () => { sync(); types.splice(+b.dataset.tx, 1); draw(); }));
     $("#tAdd").onclick = () => { sync(); types.push({ id: "", name: "", cost: 0 }); draw(); };
     $("#hAdd").onclick = () => { sync(); hks.push({ id: "", name: "", building: "", active: true }); draw(); };
+    const relogin = async (id, body, msg) => { try { await hkLogin(id, body); hks.forEach((h) => Object.assign(h, linen.cfg.housekeepers.find((x) => x.id === h.id) || {})); toast(msg); draw(); } catch (e) { toast(e.message); } };
+    app.querySelectorAll("[data-hl]").forEach((b) => (b.onclick = () => relogin(b.dataset.hl, {}, "Login created")));
+    app.querySelectorAll("[data-hr]").forEach((b) => (b.onclick = () => { if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = "Tap again"; return; } relogin(b.dataset.hr, { reset: true, newPin: true }, "New starting PIN made"); }));
+    app.querySelectorAll("[data-hd]").forEach((b) => (b.onclick = () => { if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = "Tap again to remove"; return; } relogin(b.dataset.hd, { remove: true }, "Login removed"); }));
+    $("#hAllLogins").onclick = async () => {
+      const todo = hks.filter((h) => h.id && h.active && !h.hasLogin);
+      if (!todo.length) return toast("Everyone already has a login");
+      $("#hAllLogins").disabled = true;
+      for (const h of todo) { try { await hkLogin(h.id, {}); } catch (e) { toast(e.message); break; } }
+      hks.forEach((h) => Object.assign(h, linen.cfg.housekeepers.find((x) => x.id === h.id) || {}));
+      toast(`${todo.length} logins created`); draw();
+    };
+    $("#hPrint").onclick = printPins;
     renderStaffLogins();
     renderMachineSetup($("#machineSetup"));
     $("#sSave").onclick = async () => {
@@ -927,4 +960,186 @@ async function renderMachineSetup(box) {
     };
   };
   draw();
+}
+
+// ---------- housekeepers: send slips from their own phone
+const mine = { sheets: null, building: null };
+const KIND_NAME = { checkout: "Checkout slip", stay: "Stay-over slip", return: "Return slip" };
+async function renderMine() {
+  const app = $("#app");
+  try { const r = await api("mine"); mine.sheets = r.sheets; mine.today = r.today; }
+  catch (e) { app.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  const me = linen.cfg.housekeepers.find((h) => h.id === state.user.hkId) || {};
+  mine.building = mine.building || localStorageGet("ccl_bld") || me.building || "";
+  const t = linen.cfg.slipTimes || { checkoutBy: "11:30", stayFrom: "15:30" };
+  const todays = mine.sheets.filter((s) => s.date === mine.today);
+  const reqCard = (s, r) => {
+    const issue = s.issues.find((e) => e.requestId === r.id), ret = s.returns.find((e) => e.requestId === r.id);
+    const diff = (asked, got) => {
+      const out = [];
+      for (const k of new Set([...Object.keys(asked || {}), ...Object.keys(got || {})])) {
+        const d = ((got || {})[k] || 0) - ((asked || {})[k] || 0);
+        if (d) out.push(`${Math.abs(d)} ${d < 0 ? "fewer" : "more"} ${lnName(k).toLowerCase()}`);
+      }
+      return out;
+    };
+    let status = `<span class="badge b-waiting">Waiting at the laundry</span>`, detail = "";
+    if (issue) { const d = diff(r.items, issue.items); status = `<span class="badge b-done">Handed over ${hm(issue.at)}</span>`; detail = d.length ? `<div class="small-note neg">You got ${esc(d.join(", "))} than you asked for.</div>` : ""; }
+    if (ret) {
+      const got = {}; for (const k of new Set([...Object.keys(ret.dirty || {}), ...Object.keys(ret.clean || {})])) got[k] = (ret.dirty[k] || 0) + (ret.clean[k] || 0);
+      const d = diff(r.items, got); status = `<span class="badge b-done">Counted ${hm(ret.at)}</span>`;
+      detail = d.length ? `<div class="small-note neg">The laundry counted ${esc(d.join(", "))} than your slip.</div>` : "";
+    }
+    return `<div class="card"><div class="mhead"><div><b>${KIND_NAME[r.kind]}</b> · ${esc(s.building)} · sent ${esc(r.atHM)}${r.late ? ` <span class="badge b-out">Late</span>` : ""}
+      <div class="small-note">${esc(Object.entries(r.items).map(([k, v]) => `${v} ${lnName(k).toLowerCase()}`).join(", ") || "—")}</div>${detail}</div>${status}</div></div>`;
+  };
+  const shortages = todays.flatMap((s) => s.missing.map((m) => ({ ...m, building: s.building })));
+  app.innerHTML = `<p class="muted center" style="margin:4px 0 10px">Hello ${esc(state.user.name)} · ${esc(mine.today)}</p>
+    <label class="f" for="mbB">Building</label>
+    <select id="mbB" class="t"><option value="">Choose…</option>${linen.cfg.buildings.map((b) => `<option ${mine.building === b ? "selected" : ""}>${esc(b)}</option>`).join("")}</select>
+    <div class="bigbtns">
+      <button class="btn gold" data-new="checkout">Checkout slip<small>by ${esc(t.checkoutBy)}</small></button>
+      <button class="btn gold" data-new="stay">Stay-over slip<small>linen from ${esc(t.stayFrom)}</small></button>
+      <button class="btn green" data-new="return">Return linen<small>and shortages</small></button></div>
+    <h3>Today</h3>
+    ${todays.some((s) => s.requests.length) ? todays.flatMap((s) => s.requests.map((r) => reqCard(s, r))).reverse().join("") : `<div class="empty">No slips sent today.</div>`}
+    ${shortages.length ? `<h3>Shortages you reported</h3>${shortages.map((m) => `<div class="mline"><span><b>${esc(m.room)}</b> · ${m.qty} × ${esc(lnName(m.type))} · ${esc(m.reason)}</span>
+      <span class="badge ${m.status === "accepted" ? "b-done" : m.status === "rejected" ? "b-out" : "b-waiting"}">${m.status === "pending" ? "Manager to check" : m.status === "accepted" ? "Accepted" : "Rejected"}</span></div>`).join("")}` : ""}
+    ${mine.sheets.some((s) => s.date !== mine.today) ? `<details class="hist" style="margin-top:14px"><summary>Earlier this week</summary>
+      ${mine.sheets.filter((s) => s.date !== mine.today).reverse().map((s) => { const tt = lnTotals(s); return `<div>${esc(s.date)} · ${esc(s.building)} · out ${lnSum(tt.issued)} · back ${lnSum(tt.dirty) + lnSum(tt.clean)} · missing ${lnSum(tt.missing)}${s.approved ? " · approved" : ""}</div>`; }).join("")}</details>` : ""}`;
+  $("#mbB").onchange = (e) => { mine.building = e.target.value; localStorageSet("ccl_bld", mine.building); };
+  app.querySelectorAll("[data-new]").forEach((b) => (b.onclick = () => {
+    if (!mine.building) { toast("Choose your building first"); $("#mbB").focus(); return; }
+    mySlipForm(b.dataset.new, todays.find((s) => s.building === mine.building));
+  }));
+}
+function localStorageGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
+function localStorageSet(k, v) { try { localStorage.setItem(k, v); } catch {} }
+
+function mySlipForm(kind, sheet) {
+  const ret = kind === "return";
+  const tt = sheet ? lnTotals(sheet) : null;
+  const out = (id) => (tt ? (tt.issued[id] || 0) : 0);
+  const t = linen.cfg.slipTimes || { checkoutBy: "11:30", stayFrom: "15:30" };
+  const nowT = new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "Africa/Johannesburg" });
+  const warn = kind === "checkout" && nowT > t.checkoutBy ? `It is ${nowT}. Checkout slips are due by ${t.checkoutBy} — this one will be marked late.` : "";
+  openSheet(`<h2>${KIND_NAME[kind]}</h2><p class="muted">${esc(mine.building)} · ${ret ? "what you are bringing back now" : "the linen you need"}</p>
+    ${warn ? `<p class="warnline red">${esc(warn)}</p>` : ""}
+    <div class="slipgrid ${ret ? "mineret" : "minereq"}"><div class="sg-h"><span></span>${ret ? "<span>You had</span>" : ""}<span>${ret ? "Bringing back" : "How many"}</span></div>
+      ${lnTypes().map((x) => `<div class="sg-r"><span>${esc(x.name)}</span>${ret ? `<span class="out">${out(x.id)}</span>` : ""}
+        <input type="number" inputmode="numeric" min="0" max="999" class="t q" id="my_${x.id}" placeholder="0"></div>`).join("")}</div>
+    ${ret ? `<h3>Shortages</h3><p class="muted small-note">Linen missing or damaged in an apartment. Damaged linen must still be brought back.</p>
+      <div id="shortList"></div><button type="button" class="btn light small" id="shortAdd">+ Add a shortage</button>` : ""}
+    <p id="myErr" style="color:var(--red);min-height:1.2em"></p>
+    <div class="row"><button class="btn light" data-close>Cancel</button><button class="btn ${ret ? "green" : "gold"}" id="mySend">Send to the laundry</button></div>`, (s) => {
+    const rows = [];
+    const drawShort = () => {
+      s.querySelector("#shortList").innerHTML = rows.map((r, i) => `<div class="shortrow">
+        <input class="t" placeholder="Apt" maxlength="20" data-sr="${i}" value="${esc(r.room)}">
+        <select class="t" data-st="${i}">${lnTypes().map((x) => `<option value="${x.id}" ${r.type === x.id ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select>
+        <input class="t" type="number" min="1" max="50" data-sq="${i}" value="${r.qty}">
+        <select class="t" data-sw="${i}">${linen.cfg.reasons.map((x) => `<option ${r.reason === x ? "selected" : ""}>${esc(x)}</option>`).join("")}</select>
+        <button class="btn light small" data-sx="${i}">✕</button></div>`).join("");
+      const sync = () => {
+        s.querySelectorAll("[data-sr]").forEach((x) => (rows[+x.dataset.sr].room = x.value));
+        s.querySelectorAll("[data-st]").forEach((x) => (rows[+x.dataset.st].type = x.value));
+        s.querySelectorAll("[data-sq]").forEach((x) => (rows[+x.dataset.sq].qty = +x.value));
+        s.querySelectorAll("[data-sw]").forEach((x) => (rows[+x.dataset.sw].reason = x.value));
+      };
+      s.querySelectorAll("#shortList input, #shortList select").forEach((x) => (x.onchange = sync));
+      s.querySelectorAll("[data-sx]").forEach((b) => (b.onclick = () => { sync(); rows.splice(+b.dataset.sx, 1); drawShort(); }));
+    };
+    if (ret) s.querySelector("#shortAdd").onclick = () => { rows.push({ room: "", type: lnTypes()[0].id, qty: 1, reason: linen.cfg.reasons[0] }); drawShort(); };
+    s.querySelector("#mySend").onclick = async () => {
+      const btn = s.querySelector("#mySend"); btn.disabled = true;
+      if (ret) s.querySelectorAll("#shortList input, #shortList select").forEach((x) => x.onchange && x.onchange());
+      try {
+        await api("requests", { method: "POST", body: { kind, building: mine.building, items: Object.fromEntries(lnTypes().map((x) => [x.id, +(s.querySelector("#my_" + x.id).value || 0)])), shortages: rows } });
+        $("#sheet").classList.add("hidden"); toast("Sent to the laundry"); renderMine();
+      } catch (e) { s.querySelector("#myErr").textContent = e.message; btn.disabled = false; }
+    };
+  });
+}
+
+// ---------- laundry: slips waiting from housekeepers' phones
+function waitingSlips(list) {
+  const w = list.flatMap((s) => (s.requests || []).filter((r) => !r.handledAt).map((r) => ({ s, r }))).sort((a, b) => a.r.at - b.r.at);
+  if (!w.length) return "";
+  return `<h3>Slips waiting (${w.length})</h3>${w.map(({ s, r }) => `<div class="card waitslip ${r.kind === "return" ? "ret" : ""}"><div class="mhead"><div>
+      <b>${esc(s.hkName)}</b> · ${esc(s.building)} · ${KIND_NAME[r.kind]} · ${esc(r.atHM)}${r.late ? ` <span class="badge b-out">Late</span>` : ""}
+      <div class="small-note">${esc(Object.entries(r.items).map(([k, v]) => `${v} ${lnName(k).toLowerCase()}`).join(", ") || "only shortages")}</div></div>
+    <button class="btn ${r.kind === "return" ? "green" : "gold"} small" data-ws="${s.id}:${r.id}">${r.kind === "return" ? "Count it" : "Hand over"}</button></div></div>`).join("")}`;
+}
+function wireWaiting(root, list) {
+  root.querySelectorAll("[data-ws]").forEach((b) => (b.onclick = () => {
+    const [sid, rid] = b.dataset.ws.split(":");
+    const s = list.find((x) => x.id === sid), r = (s.requests || []).find((x) => x.id === rid);
+    if (r.kind === "return") countFromSlip(s, r); else handOver(s, r);
+  }));
+}
+const slipAct = async (sheet, action, body) => {
+  const r = await api(`sheets/${sheet.id}/${action}`, { method: "POST", body });
+  lnSaved(r.sheet); $("#sheet").classList.add("hidden"); if (state.tab === "day") renderLinen(); return r.sheet;
+};
+function handOver(sheet, r) {
+  const ids = lnTypes().map((x) => x.id);
+  openSheet(`<h2>Hand over · ${esc(sheet.hkName)}</h2><p class="muted">${esc(sheet.building)} · ${KIND_NAME[r.kind]} sent ${esc(r.atHM)}${r.late ? " · LATE" : ""}</p>
+    <div class="slipgrid"><div class="sg-h"><span></span><span>Her slip</span><span>Handed over</span></div>
+      ${lnTypes().map((x) => `<div class="sg-r" id="hoR_${x.id}"><span>${esc(x.name)}</span><span class="out big">${r.items[x.id] || 0}</span>
+        <input type="number" inputmode="numeric" min="0" max="999" class="t q" id="ho_${x.id}" placeholder="0"></div>`).join("")}</div>
+    <button type="button" class="btn light small" id="hoSame" style="margin-top:6px">Handed over = same as slip</button>
+    <p id="hoDiff" class="warnline amber hidden" style="margin-top:8px"></p>
+    <label class="f" for="hoNote">Note (e.g. not enough stock)</label><input id="hoNote" class="t" maxlength="200">
+    <p id="hoErr" style="color:var(--red);min-height:1.2em"></p>
+    <div class="row"><button class="btn light" data-close>Cancel</button><button class="btn gold" id="hoSave">Handed over</button></div>`, (s) => {
+    const check = () => {
+      const d = ids.filter((k) => +(s.querySelector("#ho_" + k).value || 0) !== (r.items[k] || 0));
+      ids.forEach((k) => s.querySelector("#hoR_" + k).classList.toggle("off", d.includes(k)));
+      const box = s.querySelector("#hoDiff");
+      box.classList.toggle("hidden", !d.length);
+      box.innerHTML = d.length ? `<b>Not the same as her slip:</b> ${esc(d.map((k) => `${lnName(k)} ${r.items[k] || 0} → ${+(s.querySelector("#ho_" + k).value || 0)}`).join(", "))}. Add a note why.` : "";
+    };
+    s.querySelectorAll(".slipgrid input").forEach((x) => (x.oninput = check));
+    s.querySelector("#hoSame").onclick = () => { ids.forEach((k) => (s.querySelector("#ho_" + k).value = r.items[k] || "")); check(); };
+    s.querySelector("#hoSave").onclick = () => slipAct(sheet, "issue", { requestId: r.id, items: Object.fromEntries(ids.map((k) => [k, +(s.querySelector("#ho_" + k).value || 0)])), note: s.querySelector("#hoNote").value })
+      .then(() => toast("Handed over")).catch((e) => (s.querySelector("#hoErr").textContent = e.message));
+  });
+}
+function countFromSlip(sheet, r) {
+  const ids = lnTypes().map((x) => x.id), t = lnTotals(sheet);
+  openSheet(`<h2>Count return · ${esc(sheet.hkName)}</h2><p class="muted">${esc(sheet.building)} · return slip sent ${esc(r.atHM)} — count it yourself, with her there. Damaged linen counts as dirty.</p>
+    <div class="slipgrid ret"><div class="sg-h"><span></span><span>Out</span><span>Her slip</span><span>Dirty counted</span><span>Clean counted</span></div>
+      ${lnTypes().map((x) => `<div class="sg-r" id="cfR_${x.id}"><span>${esc(x.name)}</span><span class="out">${t.issued[x.id] || 0}</span><span class="out big">${r.items[x.id] || 0}</span>
+        <input type="number" inputmode="numeric" min="0" max="999" class="t q" id="cfd_${x.id}" placeholder="0">
+        <input type="number" inputmode="numeric" min="0" max="999" class="t q" id="cfc_${x.id}" placeholder="0"></div>`).join("")}</div>
+    <p id="cfDiff" class="warnline amber hidden" style="margin-top:8px"></p>
+    ${sheet.missing.filter((m) => m.fromSlip && m.status === "pending").length ? `<p class="muted small-note">She reported ${sheet.missing.filter((m) => m.fromSlip && m.status === "pending").length} shortage(s) — a manager checks them on her sheet.</p>` : ""}
+    <label class="f" for="cfNote">Note (optional)</label><input id="cfNote" class="t" maxlength="200">
+    <p id="cfErr" style="color:var(--red);min-height:1.2em"></p>
+    <div class="row"><button class="btn light" data-close>Cancel</button><button class="btn green" id="cfSave">Save count</button></div>`, (s) => {
+    const g = (k, p) => +(s.querySelector(`#cf${p}_${k}`).value || 0);
+    const check = () => {
+      const d = ids.filter((k) => g(k, "d") + g(k, "c") !== (r.items[k] || 0));
+      ids.forEach((k) => s.querySelector("#cfR_" + k).classList.toggle("off", d.includes(k)));
+      const box = s.querySelector("#cfDiff");
+      box.classList.toggle("hidden", !d.length);
+      box.innerHTML = d.length ? `<b>Not the same as her slip:</b> ${esc(d.map((k) => `${lnName(k)}: slip ${r.items[k] || 0}, counted ${g(k, "d") + g(k, "c")}`).join(", "))}. Count again with her there.` : "";
+    };
+    s.querySelectorAll(".slipgrid input").forEach((x) => (x.oninput = check));
+    s.querySelector("#cfSave").onclick = () => slipAct(sheet, "return", { requestId: r.id, dirty: Object.fromEntries(ids.map((k) => [k, g(k, "d")])), clean: Object.fromEntries(ids.map((k) => [k, g(k, "c")])), note: s.querySelector("#cfNote").value })
+      .then(() => toast("Return counted")).catch((e) => (s.querySelector("#cfErr").textContent = e.message));
+  });
+}
+
+// ---------- managers: housekeeper logins
+async function hkLogin(id, body) {
+  const c = await api(`housekeepers/${id}/pin`, { method: "POST", body });
+  linen.cfg.housekeepers = c.housekeepers; return c;
+}
+function printPins() {
+  const list = linen.cfg.housekeepers.filter((h) => h.active && h.pin && !h.ownPin);
+  const w = window.open("", "_blank");
+  if (!w) { toast("Allow pop-ups to print"); return; }
+  w.document.write(`<title>Housekeeper starting PINs</title><style>body{font-family:sans-serif}div{border:1px dashed #999;padding:14px;margin:8px;display:inline-block;width:230px}</style>
+    ${list.map((h) => `<div><b>${esc(h.name)}</b><br>City Club Linen<br>cityclublinen.netlify.app<br>Starting PIN: <b style="font-size:20px">${esc(h.pin)}</b><br><small>You will choose your own PIN after logging in.</small></div>`).join("")}<script>print()<\/script>`);
 }
