@@ -1146,44 +1146,112 @@ function printPins() {
     ${list.map((h) => `<div><b>${esc(h.name)}</b><br>City Club Linen<br>cityclublinen.netlify.app<br>Starting PIN: <b style="font-size:20px">${esc(h.pin)}</b><br><small>You will choose your own PIN after logging in.</small></div>`).join("")}<script>print()<\/script>`);
 }
 
-// ---------- Rooms today (from Beds24): checkouts, linen changes, light cleans, empty rooms
-const rooms = { date: null, building: "", data: null };
+// ---------- Rooms (from Beds24): fixed at 12:00 the day before, ticked off room by room, end-of-day report
+const rooms = { date: null, building: "", data: null, view: "list", timer: null, prev: null };
+const RM_LABEL = { checkout: "Checkouts – full clean & linen", change: "Stay-over – linen change", light: "Stay-over – light clean", empty: "Empty – check the room" };
+const RM_SHORT = { checkout: "Checkout", change: "Linen change", light: "Light clean", empty: "Check empty" };
+const addDays = (d, n) => new Date(Date.parse(d + "T00:00:00Z") + n * 864e5).toISOString().slice(0, 10);
+const longDay = (d) => new Date(d + "T12:00:00").toLocaleDateString("en-ZA", { weekday: "long", day: "numeric", month: "long" });
+
 async function renderRooms(force) {
   const app = $("#app");
+  clearInterval(rooms.timer);
   rooms.date = rooms.date || linen.cfg.today;
   if (force || !rooms.data || rooms.data.date !== rooms.date) {
-    app.innerHTML = `<p class="muted center pad">Getting rooms from Beds24…</p>`;
-    try { rooms.data = await api("rooms?date=" + rooms.date); }
-    catch (e) { app.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+    if (!rooms.data || rooms.data.date !== rooms.date) app.innerHTML = `<p class="muted center pad">Getting rooms from Beds24…</p>`;
+    try {
+      rooms.data = await api("rooms?date=" + rooms.date);
+      // yesterday's unfinished rooms are shown on today's list until someone deals with them
+      rooms.prev = rooms.date === linen.cfg.today ? await api("rooms?date=" + addDays(rooms.date, -1)).catch(() => null) : null;
+    } catch (e) { app.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
     if (state.tab !== "rooms") return;
   }
-  const d = rooms.data;
-  const blds = d.buildings.filter((b) => !rooms.building || b.name === rooms.building);
-  const sum = (k) => blds.reduce((a, b) => a + b[k].length, 0);
-  const dayName = new Date(d.date + "T12:00:00").toLocaleDateString("en-ZA", { weekday: "long", day: "numeric", month: "long" });
-  const arr = (r) => (r.arriving ? ` <span class="badge b-who">Arriving: ${esc(r.arriving)}</span>` : "");
-  const stay = (r) => `<span class="muted"> · ${esc(r.guest)} · night ${r.night} of ${r.nights}, leaves ${esc(r.leaves)}</span>`;
-  const sect = (title, list, line, cls) => list.length ? `<h4 class="rm-h ${cls}">${title} <span>${list.length}</span></h4><ul class="rm">${list.map(line).join("")}</ul>` : "";
-  app.innerHTML = `<div class="filters noprint">
-      <input type="date" id="rmDate" class="t" value="${esc(rooms.date)}" style="max-width:170px">
-      <select id="rmBld"><option value="">All buildings</option>${d.buildings.map((b) => `<option ${rooms.building === b.name ? "selected" : ""}>${esc(b.name)}</option>`).join("")}</select>
+  const d = rooms.data, today = linen.cfg.today, isToday = d.date === today, canTick = !d.provisional && !d.untracked && d.date <= today;
+  const live = d.jobs.filter((j) => !j.gone);
+  const mine = (list) => list.filter((j) => !rooms.building || j.building === rooms.building);
+  const jobs = mine(d.jobs), act = mine(live);
+  const done = act.filter((j) => j.done), todo = act.filter((j) => !j.done);
+  const nowHM = d.now.hm, late = isToday && nowHM >= d.checkIn;
+  const arrivals = todo.filter((j) => j.arriving && (j.kind === "checkout" || j.kind === "empty"));
+  const prevLeft = rooms.prev && !rooms.prev.provisional && !rooms.prev.untracked ? rooms.prev.jobs.filter((j) => !j.gone && !j.done && (!rooms.building || j.building === rooms.building)) : [];
+  const buildings = [...new Set(d.jobs.map((j) => j.building))];
+
+  const badges = (j) => `${j.arriving ? `<span class="badge b-who">Arriving: ${esc(j.arriving)}</span>` : ""}${j.added ? `<span class="badge b-plan">New after ${esc(d.cutoff)}</span>` : ""}${j.gone ? `<span class="badge b-open">Not needed any more</span>` : ""}`;
+  const info = (j) => j.kind === "checkout" ? ` · ${esc(j.guest || "")}${j.nights ? ` (${j.nights} night${j.nights === 1 ? "" : "s"})` : ""}`
+    : (j.kind === "change" || j.kind === "light") ? ` · ${esc(j.guest || "")} · night ${j.night} of ${j.nights}, leaves ${esc(j.leaves || "")}` : "";
+  const tick = (j) => j.gone && !j.done ? "" : j.done
+    ? `<button class="rm-done" data-undo="${esc(j.key)}" title="Tap to undo">✓ ${esc(j.done.hm)}${j.done.day !== d.date ? " (next day)" : ""} · ${esc(j.done.by)}</button>`
+    : canTick ? `<button class="btn small green" data-done="${esc(j.key)}">Done</button>` : "";
+  const row = (j) => `<li class="${j.done ? "isdone" : ""} ${j.gone ? "isgone" : ""} ${j.arriving && !j.done && late ? "islate" : ""}">
+      <div><b>${esc(j.room)}</b><span class="muted">${info(j)}</span> ${badges(j)}</div>${tick(j)}</li>`;
+
+  const head = `<div class="filters noprint">
+      <button class="chip ${d.date === today ? "on" : ""}" data-day="${today}">Today</button>
+      <button class="chip ${d.date === addDays(today, 1) ? "on" : ""}" data-day="${addDays(today, 1)}">Tomorrow</button>
+      <input type="date" id="rmDate" class="t" value="${esc(d.date)}" style="max-width:160px">
+      <select id="rmBld"><option value="">All buildings</option>${buildings.map((b) => `<option ${rooms.building === b ? "selected" : ""}>${esc(b)}</option>`).join("")}</select>
+      <button class="btn light small" id="rmView">${rooms.view === "list" ? "Report" : "Room list"}</button>
       <button class="btn light small" id="rmRefresh">Refresh</button><button class="btn light small" id="rmPrint">Print</button></div>
-    <div class="rep-head"><h2 style="margin:0">Rooms · ${esc(dayName)}</h2><span class="muted small-note">From Beds24 at ${new Date(d.fetchedAt).toLocaleTimeString("en-ZA", { hour: "2-digit", minute: "2-digit" })}</span></div>
-    ${d.sunday ? `<div class="warnline info">Sunday: no linen changes today — they were done yesterday (Saturday).</div>` : ""}
-    ${d.saturday ? `<div class="warnline info">Saturday: includes linen changes brought forward from Sunday.</div>` : ""}
-    <div class="tiles"><div class="tile"><b>${sum("checkouts")}</b><span>Checkouts</span></div><div class="tile"><b>${sum("changes")}</b><span>Linen changes</span></div>
-      <div class="tile"><b>${sum("light")}</b><span>Light cleans</span></div><div class="tile"><b>${sum("empty")}</b><span>Empty – check</span></div></div>
-    ${blds.map((b) => `<section class="card rm-b"><h3 style="margin:0 0 6px">${esc(b.name)}</h3>
-      <p class="muted small-note" style="margin:0 0 6px">${b.checkouts.length} checkouts · ${b.changes.length} linen changes · ${b.light.length} light cleans · ${b.empty.length} empty</p>
-      ${sect("Checkouts – full clean & linen", b.checkouts, (r) => `<li><b>${esc(r.room)}</b><span class="muted"> · ${esc(r.guest)} (${r.nights} night${r.nights === 1 ? "" : "s"})</span>${arr(r)}</li>`, "co")}
-      ${sect("Stay-over – linen change", b.changes, (r) => `<li><b>${esc(r.room)}</b>${stay(r)}</li>`, "ch")}
-      ${sect("Stay-over – light clean", b.light, (r) => `<li><b>${esc(r.room)}</b>${stay(r)}</li>`, "lt")}
-      ${sect("Empty – check the room", b.empty, (r) => `<li><b>${esc(r.room)}</b>${arr(r)}</li>`, "em")}
-      ${sect("Blocked in Beds24", b.blocked, (r) => `<li><b>${esc(r.room)}</b><span class="muted"> · ${esc(r.note)}</span></li>`, "bl")}
-    </section>`).join("") || `<div class="empty">No rooms found in Beds24 for this day.</div>`}
-    <p class="muted small-note">Linen changes: 4-night stays after 2 nights; 5 nights or more after every 3 nights; never on a Sunday (done on the Saturday). Stays of 3 nights or fewer get light cleans only.</p>`;
-  $("#rmDate").onchange = (e) => { rooms.date = e.target.value || linen.cfg.today; renderRooms(); };
+    <div class="rep-head"><h2 style="margin:0">${rooms.view === "list" ? "Rooms" : "Rooms report"} · ${esc(longDay(d.date))}${rooms.building ? " · " + esc(rooms.building) : ""}</h2></div>
+    ${d.warning ? `<div class="warnline red">${esc(d.warning)}</div>` : ""}
+    ${d.untracked ? `<div class="warnline info">This day was before room lists were kept — shown from Beds24 as it is now, nothing ticked off.</div>` : d.provisional ? `<div class="warnline amber"><b>Not fixed yet.</b> This list is fixed at ${esc(d.cutoff)} on ${esc(longDay(addDays(d.date, -1)))}. Until then it follows Beds24 as bookings change.</div>`
+      : `<div class="warnline info">List fixed at ${esc(hm(d.frozenAt))} on ${esc(longDay(new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Johannesburg" }).format(new Date(d.frozenAt))))}. Beds24 changes after that are marked <b>New</b> or <b>Not needed any more</b>.</div>`}
+    ${isToday && nowHM >= d.cutoff ? `<div class="warnline ok noprint">Tomorrow's list is ready. <button class="btn small light" data-day="${addDays(today, 1)}">Open tomorrow</button></div>` : ""}
+    ${prevLeft.length ? `<div class="warnline red noprint"><b>${prevLeft.length} room${prevLeft.length === 1 ? "" : "s"} from yesterday not done.</b> <button class="btn small light" data-day="${addDays(today, -1)}">Open yesterday</button></div>` : ""}
+    ${d.sunday ? `<div class="warnline info">Sunday: no linen changes — they are done on the Saturday.</div>` : ""}
+    ${d.saturday ? `<div class="warnline info">Saturday: includes linen changes brought forward from Sunday.</div>` : ""}`;
+
+  if (rooms.view === "report") {
+    const per = buildings.filter((b) => !rooms.building || b === rooms.building).map((b) => {
+      const js = live.filter((j) => j.building === b), dn = js.filter((j) => j.done);
+      return { b, n: js.length, done: dn.length, left: js.length - dn.length, last: dn.length ? Math.max(...dn.map((j) => j.done.at)) : null, lateArr: js.filter((j) => j.arriving && j.done && j.done.hm > d.checkIn).length };
+    });
+    const doneLog = done.slice().sort((a, b) => a.done.at - b.done.at);
+    app.innerHTML = head + `
+      <div class="tiles"><div class="tile"><b>${act.length}</b><span>Rooms</span></div><div class="tile"><b>${done.length}</b><span>Done</span></div>
+        <div class="tile ${todo.length ? "red" : ""}"><b>${todo.length}</b><span>Not completed</span></div><div class="tile"><b>${jobs.filter((j) => j.gone).length}</b><span>Not needed</span></div></div>
+      <h3>By building</h3><div class="tablewrap"><table class="lntable"><thead><tr><th>Building</th><th>Rooms</th><th>Done</th><th>Not completed</th><th>Last done</th><th>Arrival rooms done after ${esc(d.checkIn)}</th></tr></thead>
+      <tbody>${per.map((r) => `<tr><td>${esc(r.b)}</td><td>${r.n}</td><td>${r.done}</td><td class="${r.left ? "neg" : ""}">${r.left}</td><td>${r.last ? hm(r.last) : "–"}</td><td class="${r.lateArr ? "neg" : ""}">${r.lateArr}</td></tr>`).join("")}</tbody></table></div>
+      <h3>Not completed</h3>${todo.length ? `<div class="tablewrap"><table class="lntable"><thead><tr><th>Building</th><th>Room</th><th>Job</th><th>Note</th></tr></thead><tbody>
+        ${todo.map((j) => `<tr><td>${esc(j.building)}</td><td>${esc(j.room)}</td><td>${RM_SHORT[j.kind]}</td><td>${j.arriving ? "Guest arriving: " + esc(j.arriving) : ""}${j.added ? " · new after " + esc(d.cutoff) : ""}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">Every room is done.</p>`}
+      <h3>Done, in order</h3>${doneLog.length ? `<div class="tablewrap"><table class="lntable"><thead><tr><th>Time</th><th>Building</th><th>Room</th><th>Job</th><th>By</th></tr></thead><tbody>
+        ${doneLog.map((j) => `<tr><td>${esc(j.done.hm)}${j.done.day !== d.date ? " (next day)" : ""}</td><td>${esc(j.building)}</td><td>${esc(j.room)}</td><td>${RM_SHORT[j.kind]}${j.arriving && j.done.hm > d.checkIn ? ` <span class="neg">· guest waiting</span>` : ""}</td><td>${esc(j.done.by)}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">Nothing ticked off yet.</p>`}`;
+  } else {
+    app.innerHTML = head + `
+      <div class="tiles"><div class="tile"><b>${todo.length}</b><span>To do</span></div><div class="tile"><b>${done.length}</b><span>Done</span></div>
+        <div class="tile ${arrivals.length && late ? "red" : ""}"><b>${arrivals.length}</b><span>Needed for arrivals</span></div><div class="tile"><b>${act.length}</b><span>Rooms in total</span></div></div>
+      ${arrivals.length && canTick ? `<section class="card rm-b alert"><h3 style="margin:0 0 4px">${late ? "Guests can check in now — these rooms are not ready" : `Must be ready by ${esc(d.checkIn)} for arriving guests`}</h3>
+        <ul class="rm">${arrivals.map((j) => row({ ...j, room: j.building + " · " + j.room })).join("")}</ul></section>` : ""}
+      ${buildings.filter((b) => !rooms.building || b === rooms.building).map((b) => {
+        const js = d.jobs.filter((j) => j.building === b), ls = js.filter((j) => !j.gone), dn = ls.filter((j) => j.done);
+        const last = dn.length ? hm(Math.max(...dn.map((j) => j.done.at))) : null;
+        const blk = (d.blocked || []).filter((x) => x.building === b);
+        return `<section class="card rm-b"><div class="rm-top"><h3 style="margin:0">${esc(b)}</h3>
+          <span class="rm-prog ${dn.length === ls.length && ls.length ? "all" : ""}">${dn.length}/${ls.length} done${last ? " · last " + last : ""}</span></div>
+          <div class="bar"><i style="width:${ls.length ? Math.round((dn.length / ls.length) * 100) : 0}%"></i></div>
+          ${["checkout", "change", "light", "empty"].map((k) => { const l = js.filter((j) => j.kind === k).sort((x, y) => x.room.localeCompare(y.room, "en", { numeric: true }));
+            return l.length ? `<h4 class="rm-h k-${k}">${RM_LABEL[k]} <span>${l.filter((j) => !j.gone && !j.done).length} to do</span></h4><ul class="rm">${l.map(row).join("")}</ul>` : ""; }).join("")}
+          ${blk.length ? `<h4 class="rm-h k-bl">Blocked in Beds24 <span>${blk.length}</span></h4><ul class="rm">${blk.map((x) => `<li><div><b>${esc(x.room)}</b><span class="muted"> · ${esc(x.note)}</span></div></li>`).join("")}</ul>` : ""}
+        </section>`; }).join("") || `<div class="empty">No rooms found in Beds24 for this day.</div>`}
+      <p class="muted small-note">Linen changes: 4-night stays after 2 nights; 5 nights or more after every 3 nights; never on a Sunday (done on the Saturday). Stays of 3 nights or fewer get light cleans only.</p>`;
+  }
+
+  document.querySelectorAll("[data-day]").forEach((b) => (b.onclick = () => { rooms.date = b.dataset.day; renderRooms(); window.scrollTo(0, 0); }));
+  $("#rmDate").onchange = (e) => { rooms.date = e.target.value || today; renderRooms(); };
   $("#rmBld").onchange = (e) => { rooms.building = e.target.value; renderRooms(); };
+  $("#rmView").onclick = () => { rooms.view = rooms.view === "list" ? "report" : "list"; renderRooms(); };
   $("#rmRefresh").onclick = () => renderRooms(true);
   $("#rmPrint").onclick = () => window.print();
+  const send = async (key, undo, btn) => {
+    btn.disabled = true;
+    try {
+      const r = await api("rooms/done", { method: "POST", body: { date: d.date, key, undo } });
+      const j = d.jobs.find((x) => x.key === key); if (j) { if (r.job.done) j.done = r.job.done; else delete j.done; }
+      renderRooms();
+    } catch (e) { toast(e.message); btn.disabled = false; }
+  };
+  document.querySelectorAll("[data-done]").forEach((b) => (b.onclick = () => send(b.dataset.done, false, b)));
+  document.querySelectorAll("[data-undo]").forEach((b) => (b.onclick = () => { if (confirm("Undo — mark this room as not done?")) send(b.dataset.undo, true, b); }));
+  // today's list refreshes every 2 minutes, so the supervisor sees rooms being done
+  if (isToday) rooms.timer = setInterval(() => { if (state.tab === "rooms" && $("#sheet").classList.contains("hidden")) renderRooms(true); else clearInterval(rooms.timer); }, 120000);
 }

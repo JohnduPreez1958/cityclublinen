@@ -410,10 +410,23 @@ h3 { margin: 18px 4px 8px; }
 .waitslip.ret { border-left-color: #3b8b5a; }
 .hklogin { margin: -2px 0 10px 4px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 
-/* ---------- rooms today (Beds24) */
+/* ---------- rooms (Beds24) */
+.rm-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.rm-prog { font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.rm-prog.all { color: var(--green); }
+.bar { height: 6px; background: #eef0f2; border-radius: 99px; overflow: hidden; margin: 6px 0 4px; }
+.bar i { display: block; height: 100%; background: var(--green); }
 .rm-h { margin: 10px 0 4px; font-size: 14px; display: flex; gap: 8px; align-items: center; }
-.rm-h span { background: #eef0f2; border-radius: 99px; padding: 1px 8px; font-size: 12px; }
-.rm-h.co { color: var(--red); } .rm-h.ch { color: #5b3f8c; } .rm-h.lt { color: var(--blue); } .rm-h.em { color: var(--green); } .rm-h.bl { color: var(--muted); }
-ul.rm { list-style: none; margin: 0; padding: 0; columns: 2 260px; column-gap: 16px; }
-ul.rm li { padding: 4px 0; border-bottom: 1px solid var(--line); break-inside: avoid; font-size: 15px; }
-@media print { .rm-b { break-inside: auto; border: 0; padding: 0; } ul.rm li { font-size: 11px; padding: 2px 0; } }
+.rm-h span { background: #eef0f2; border-radius: 99px; padding: 1px 8px; font-size: 12px; color: var(--ink-2); }
+.rm-h.k-checkout { color: var(--red); } .rm-h.k-change { color: #5b3f8c; } .rm-h.k-light { color: var(--blue); } .rm-h.k-empty { color: var(--green); } .rm-h.k-bl { color: var(--muted); }
+ul.rm { list-style: none; margin: 0; padding: 0; }
+ul.rm li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 15px; }
+ul.rm li .badge { margin-left: 4px; }
+ul.rm li.isdone > div { opacity: .55; }
+ul.rm li.isgone > div { text-decoration: line-through; opacity: .5; }
+ul.rm li.islate { background: var(--red-soft); }
+.rm-done { border: 0; background: var(--green-soft); color: var(--green); font-weight: 700; font-size: 13px; padding: 6px 10px; border-radius: 10px; white-space: nowrap; cursor: pointer; }
+.card.alert { border: 2px solid var(--red); }
+.tile.red b { color: var(--red); }
+td.neg, .neg { color: var(--red); }
+@media print { .rm-b { break-inside: auto; border: 0; padding: 0; } ul.rm li { font-size: 11px; padding: 2px 0; } ul.rm button.btn { display: none; } }

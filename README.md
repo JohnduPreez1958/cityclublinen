@@ -53,7 +53,7 @@ After their first login, everyone chooses their own PIN. After changing `STAFF_P
 
 ## Rooms today (from Beds24)
 
-**Rooms today** (managers and laundry) pulls the day's bookings from Beds24 and lists, per building:
+**Rooms today** (managers and laundry) pulls the bookings from Beds24 and lists, per building:
 
 - **Checkouts** – full clean and linen (marked if a new guest arrives the same day).
 - **Stay-over – linen change** – 4-night stays after 2 nights; 5 nights or more after every 3 nights (night 3, 6, 9 …); never on a Sunday, done on the Saturday before. Stays of 3 nights or fewer get no change.
@@ -61,7 +61,13 @@ After their first login, everyone chooses their own PIN. After changing `STAFF_P
 - **Empty – check the room** – rooms with nobody in them (marked if a guest arrives today).
 - **Blocked in Beds24** – rooms blocked out in Beds24.
 
-Pick another date to plan ahead, choose one building, or print. Needs the `BEDS24_TOKEN` setting on this Netlify site: a read-only long life token from Beds24 (Settings → Marketplace → API). Beds24 properties are matched to buildings by name (e.g. "Wex 1 Apartments" → Wex). The token expires; make a new one in Beds24 and replace the value in Netlify.
+**Cut-off 12:00.** Tomorrow's list is fixed at 12:00 today (a scheduled job, or the first time someone opens it after 12:00). Before that it is marked "Not fixed yet" and simply follows Beds24. After the cut-off the list keeps following Beds24, but nothing fixed is lost: a late booking or a changed stay is added as **New after 12:00**, and a job that no longer applies (cancelled, extended, moved) is struck through as **Not needed any more**. An extended stay's checkout therefore turns into a light clean or linen change, depending on the length of the new stay.
+
+**Ticking off.** On the day, tap **Done** for each room — the time and who ticked it are kept (a manager, or the same person, can undo). Today's list refreshes every 2 minutes. Rooms where a guest arrives today and that are not done yet are listed at the top; from check-in time (14:00) they turn red. Yesterday's list stays available, and today's screen warns if rooms from yesterday were never ticked off.
+
+**Report** – per building: rooms, done, not completed, last done, arrival rooms finished after 14:00; the rooms not completed; and every room done in time order. Print or save as PDF.
+
+Cut-off and check-in times are set at the top of the jobs part of `lib/rooms.mjs` (`CUTOFF`, `CHECK_IN`). Needs the `BEDS24_TOKEN` setting on this Netlify site: a read-only long life token from Beds24 (Settings → Marketplace → API). Beds24 properties are matched to buildings by name (e.g. "Wex 1 Apartments" → Wex). The token expires; make a new one in Beds24 and replace the value in Netlify.
 
 ## Later
 
