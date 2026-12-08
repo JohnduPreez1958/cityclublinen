@@ -55,6 +55,7 @@ const ICON = {
   plus: svg('<path d="M12 5v14M5 12h14"/>'),
   month: svg('<path d="M3 21h18"/><rect x="5" y="11" width="3" height="7"/><rect x="10.5" y="6" width="3" height="12"/><rect x="16" y="9" width="3" height="9"/>'),
   floor: svg('<rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="13" r="4.5"/><path d="M7 6.5h2"/>'),
+  rooms: svg('<path d="M3 21h18M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16"/><path d="M14 12h1"/>'),
   shift: svg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
   setup: svg('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'),
 };
@@ -97,7 +98,7 @@ function render() {
     return renderMine();
   }
   const mgr = state.user.role === "manager";
-  const tabs = [["day", ICON.day, "Daily sheets"], ["issue", ICON.plus, "Issue linen"], ["floor", ICON.floor, "Machines"], ["shift", ICON.shift, "Shift report"], ["month", ICON.month, "Month report"]];
+  const tabs = [["day", ICON.day, "Daily sheets"], ["issue", ICON.plus, "Issue linen"], ["rooms", ICON.rooms, "Rooms today"], ["floor", ICON.floor, "Machines"], ["shift", ICON.shift, "Shift report"], ["month", ICON.month, "Month report"]];
   if (mgr) tabs.push(["setup", ICON.setup, "Settings"]);
   document.body.classList.toggle("navtop", mgr);
   $("#tabs").innerHTML = tabs.map(([id, icon, label]) => `<button data-tab="${id}" class="${state.tab === id ? "on" : ""} ${id === "issue" ? "plus" : ""}">
@@ -111,6 +112,7 @@ function render() {
   if (state.tab !== "day") clearInterval(linen.timer);
   if (state.tab === "floor") return renderFloor();
   if (state.tab === "shift") return renderShift();
+  if (state.tab === "rooms") return renderRooms();
   if (state.tab === "month") return renderLinenMonth("");
   if (state.tab === "setup" && mgr) return renderLinenSetup("");
   return renderLinen();
@@ -1142,4 +1144,46 @@ function printPins() {
   if (!w) { toast("Allow pop-ups to print"); return; }
   w.document.write(`<title>Housekeeper starting PINs</title><style>body{font-family:sans-serif}div{border:1px dashed #999;padding:14px;margin:8px;display:inline-block;width:230px}</style>
     ${list.map((h) => `<div><b>${esc(h.name)}</b><br>City Club Linen<br>cityclublinen.netlify.app<br>Starting PIN: <b style="font-size:20px">${esc(h.pin)}</b><br><small>You will choose your own PIN after logging in.</small></div>`).join("")}<script>print()<\/script>`);
+}
+
+// ---------- Rooms today (from Beds24): checkouts, linen changes, light cleans, empty rooms
+const rooms = { date: null, building: "", data: null };
+async function renderRooms(force) {
+  const app = $("#app");
+  rooms.date = rooms.date || linen.cfg.today;
+  if (force || !rooms.data || rooms.data.date !== rooms.date) {
+    app.innerHTML = `<p class="muted center pad">Getting rooms from Beds24…</p>`;
+    try { rooms.data = await api("rooms?date=" + rooms.date); }
+    catch (e) { app.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+    if (state.tab !== "rooms") return;
+  }
+  const d = rooms.data;
+  const blds = d.buildings.filter((b) => !rooms.building || b.name === rooms.building);
+  const sum = (k) => blds.reduce((a, b) => a + b[k].length, 0);
+  const dayName = new Date(d.date + "T12:00:00").toLocaleDateString("en-ZA", { weekday: "long", day: "numeric", month: "long" });
+  const arr = (r) => (r.arriving ? ` <span class="badge b-who">Arriving: ${esc(r.arriving)}</span>` : "");
+  const stay = (r) => `<span class="muted"> · ${esc(r.guest)} · night ${r.night} of ${r.nights}, leaves ${esc(r.leaves)}</span>`;
+  const sect = (title, list, line, cls) => list.length ? `<h4 class="rm-h ${cls}">${title} <span>${list.length}</span></h4><ul class="rm">${list.map(line).join("")}</ul>` : "";
+  app.innerHTML = `<div class="filters noprint">
+      <input type="date" id="rmDate" class="t" value="${esc(rooms.date)}" style="max-width:170px">
+      <select id="rmBld"><option value="">All buildings</option>${d.buildings.map((b) => `<option ${rooms.building === b.name ? "selected" : ""}>${esc(b.name)}</option>`).join("")}</select>
+      <button class="btn light small" id="rmRefresh">Refresh</button><button class="btn light small" id="rmPrint">Print</button></div>
+    <div class="rep-head"><h2 style="margin:0">Rooms · ${esc(dayName)}</h2><span class="muted small-note">From Beds24 at ${new Date(d.fetchedAt).toLocaleTimeString("en-ZA", { hour: "2-digit", minute: "2-digit" })}</span></div>
+    ${d.sunday ? `<div class="warnline info">Sunday: no linen changes today — they were done yesterday (Saturday).</div>` : ""}
+    ${d.saturday ? `<div class="warnline info">Saturday: includes linen changes brought forward from Sunday.</div>` : ""}
+    <div class="tiles"><div class="tile"><b>${sum("checkouts")}</b><span>Checkouts</span></div><div class="tile"><b>${sum("changes")}</b><span>Linen changes</span></div>
+      <div class="tile"><b>${sum("light")}</b><span>Light cleans</span></div><div class="tile"><b>${sum("empty")}</b><span>Empty – check</span></div></div>
+    ${blds.map((b) => `<section class="card rm-b"><h3 style="margin:0 0 6px">${esc(b.name)}</h3>
+      <p class="muted small-note" style="margin:0 0 6px">${b.checkouts.length} checkouts · ${b.changes.length} linen changes · ${b.light.length} light cleans · ${b.empty.length} empty</p>
+      ${sect("Checkouts – full clean & linen", b.checkouts, (r) => `<li><b>${esc(r.room)}</b><span class="muted"> · ${esc(r.guest)} (${r.nights} night${r.nights === 1 ? "" : "s"})</span>${arr(r)}</li>`, "co")}
+      ${sect("Stay-over – linen change", b.changes, (r) => `<li><b>${esc(r.room)}</b>${stay(r)}</li>`, "ch")}
+      ${sect("Stay-over – light clean", b.light, (r) => `<li><b>${esc(r.room)}</b>${stay(r)}</li>`, "lt")}
+      ${sect("Empty – check the room", b.empty, (r) => `<li><b>${esc(r.room)}</b>${arr(r)}</li>`, "em")}
+      ${sect("Blocked in Beds24", b.blocked, (r) => `<li><b>${esc(r.room)}</b><span class="muted"> · ${esc(r.note)}</span></li>`, "bl")}
+    </section>`).join("") || `<div class="empty">No rooms found in Beds24 for this day.</div>`}
+    <p class="muted small-note">Linen changes: 4-night stays after 2 nights; 5 nights or more after every 3 nights; never on a Sunday (done on the Saturday). Stays of 3 nights or fewer get light cleans only.</p>`;
+  $("#rmDate").onchange = (e) => { rooms.date = e.target.value || linen.cfg.today; renderRooms(); };
+  $("#rmBld").onchange = (e) => { rooms.building = e.target.value; renderRooms(); };
+  $("#rmRefresh").onclick = () => renderRooms(true);
+  $("#rmPrint").onclick = () => window.print();
 }

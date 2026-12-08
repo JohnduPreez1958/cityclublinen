@@ -51,6 +51,18 @@ After their first login, everyone chooses their own PIN. After changing `STAFF_P
 - **Ironing**: roller ironer (20 covers, 25 sheets or 60 pillowcases an hour) and hand irons as backup. Start a batch, tap Finished; the shift report shows pieces per hour and pace against the normal rate.
 - Machines, cycle times, full-load sizes, time on the line, finishing time and ironing rates are set under **Settings → Laundry machines**.
 
+## Rooms today (from Beds24)
+
+**Rooms today** (managers and laundry) pulls the day's bookings from Beds24 and lists, per building:
+
+- **Checkouts** – full clean and linen (marked if a new guest arrives the same day).
+- **Stay-over – linen change** – 4-night stays after 2 nights; 5 nights or more after every 3 nights (night 3, 6, 9 …); never on a Sunday, done on the Saturday before. Stays of 3 nights or fewer get no change.
+- **Stay-over – light clean** – every other occupied room.
+- **Empty – check the room** – rooms with nobody in them (marked if a guest arrives today).
+- **Blocked in Beds24** – rooms blocked out in Beds24.
+
+Pick another date to plan ahead, choose one building, or print. Needs the `BEDS24_TOKEN` setting on this Netlify site: a read-only long life token from Beds24 (Settings → Marketplace → API). Beds24 properties are matched to buildings by name (e.g. "Wex 1 Apartments" → Wex). The token expires; make a new one in Beds24 and replace the value in Netlify.
+
 ## Later
 
 Total stock counts.
