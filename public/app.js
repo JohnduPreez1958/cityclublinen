@@ -1003,6 +1003,7 @@ async function renderMine() {
       <button class="btn gold" data-new="checkout">Checkout slip<small>by ${esc(t.checkoutBy)}</small></button>
       <button class="btn gold" data-new="stay">Stay-over slip<small>linen from ${esc(t.stayFrom)}</small></button>
       <button class="btn green" data-new="return">Return linen<small>and shortages</small></button></div>
+    <button class="btn block" id="myRooms" style="margin-top:10px">My rooms to clean today</button>
     <h3>Today</h3>
     ${todays.some((s) => s.requests.length) ? todays.flatMap((s) => s.requests.map((r) => reqCard(s, r))).reverse().join("") : `<div class="empty">No slips sent today.</div>`}
     ${shortages.length ? `<h3>Shortages you reported</h3>${shortages.map((m) => `<div class="mline"><span><b>${esc(m.room)}</b> · ${m.qty} × ${esc(lnName(m.type))} · ${esc(m.reason)}</span>
@@ -1010,6 +1011,7 @@ async function renderMine() {
     ${mine.sheets.some((s) => s.date !== mine.today) ? `<details class="hist" style="margin-top:14px"><summary>Earlier this week</summary>
       ${mine.sheets.filter((s) => s.date !== mine.today).reverse().map((s) => { const tt = lnTotals(s); return `<div>${esc(s.date)} · ${esc(s.building)} · out ${lnSum(tt.issued)} · back ${lnSum(tt.dirty) + lnSum(tt.clean)} · missing ${lnSum(tt.missing)}${s.approved ? " · approved" : ""}</div>`; }).join("")}</details>` : ""}`;
   $("#mbB").onchange = (e) => { mine.building = e.target.value; localStorageSet("ccl_bld", mine.building); };
+  $("#myRooms").onclick = () => { if (!mine.building) { toast("Choose your building first"); $("#mbB").focus(); return; } renderHkRooms(); };
   app.querySelectorAll("[data-new]").forEach((b) => (b.onclick = () => {
     if (!mine.building) { toast("Choose your building first"); $("#mbB").focus(); return; }
     mySlipForm(b.dataset.new, todays.find((s) => s.building === mine.building));
@@ -1151,6 +1153,9 @@ const rooms = { date: null, building: "", data: null, view: "list", timer: null,
 const RM_LABEL = { checkout: "Checkouts – full clean & linen", change: "Stay-over – linen change", light: "Stay-over – light clean", empty: "Empty – check the room" };
 const RM_SHORT = { checkout: "Checkout", change: "Linen change", light: "Light clean", empty: "Check empty" };
 const addDays = (d, n) => new Date(Date.parse(d + "T00:00:00Z") + n * 864e5).toISOString().slice(0, 10);
+const rmSt = (j) => (j.inspected || j.done ? "inspected" : j.cleaned ? "cleaned" : "todo");
+const rmIns = (j) => j.inspected || j.done;
+const stampTxt = (x, d) => `${esc(x.hm)}${x.day !== d ? " (next day)" : ""} · ${esc(x.by)}`;
 const longDay = (d) => new Date(d + "T12:00:00").toLocaleDateString("en-ZA", { weekday: "long", day: "numeric", month: "long" });
 
 async function renderRooms(force) {
@@ -1170,20 +1175,27 @@ async function renderRooms(force) {
   const live = d.jobs.filter((j) => !j.gone);
   const mine = (list) => list.filter((j) => !rooms.building || j.building === rooms.building);
   const jobs = mine(d.jobs), act = mine(live);
-  const done = act.filter((j) => j.done), todo = act.filter((j) => !j.done);
+  const mgr = state.user.role === "manager";
+  const done = act.filter((j) => rmSt(j) === "inspected"), todo = act.filter((j) => rmSt(j) !== "inspected"), waiting = act.filter((j) => rmSt(j) === "cleaned");
   const nowHM = d.now.hm, late = isToday && nowHM >= d.checkIn;
   const arrivals = todo.filter((j) => j.arriving && (j.kind === "checkout" || j.kind === "empty"));
-  const prevLeft = rooms.prev && !rooms.prev.provisional && !rooms.prev.untracked ? rooms.prev.jobs.filter((j) => !j.gone && !j.done && (!rooms.building || j.building === rooms.building)) : [];
+  const prevLeft = rooms.prev && !rooms.prev.provisional && !rooms.prev.untracked ? rooms.prev.jobs.filter((j) => !j.gone && !rmIns(j) && (!rooms.building || j.building === rooms.building)) : [];
   const buildings = [...new Set(d.jobs.map((j) => j.building))];
 
   const badges = (j) => `${j.arriving ? `<span class="badge b-who">Arriving: ${esc(j.arriving)}</span>` : ""}${j.added ? `<span class="badge b-plan">New after ${esc(d.cutoff)}</span>` : ""}${j.gone ? `<span class="badge b-open">Not needed any more</span>` : ""}`;
   const info = (j) => j.kind === "checkout" ? ` · ${esc(j.guest || "")}${j.nights ? ` (${j.nights} night${j.nights === 1 ? "" : "s"})` : ""}`
     : (j.kind === "change" || j.kind === "light") ? ` · ${esc(j.guest || "")} · night ${j.night} of ${j.nights}, leaves ${esc(j.leaves || "")}` : "";
-  const tick = (j) => j.gone && !j.done ? "" : j.done
-    ? `<button class="rm-done" data-undo="${esc(j.key)}" title="Tap to undo">✓ ${esc(j.done.hm)}${j.done.day !== d.date ? " (next day)" : ""} · ${esc(j.done.by)}</button>`
-    : canTick ? `<button class="btn small green" data-done="${esc(j.key)}">Done</button>` : "";
-  const row = (j) => `<li class="${j.done ? "isdone" : ""} ${j.gone ? "isgone" : ""} ${j.arriving && !j.done && late ? "islate" : ""}">
-      <div><b>${esc(j.room)}</b><span class="muted">${info(j)}</span> ${badges(j)}</div>${tick(j)}</li>`;
+  const redoNote = (j) => (j.redo && j.redo.length && rmSt(j) !== "inspected" ? `<div class="small-note neg">Redo (${esc(j.redo[j.redo.length - 1].hm)}, ${esc(j.redo[j.redo.length - 1].by)}): ${esc(j.redo[j.redo.length - 1].note)}</div>` : "");
+  const tick = (j) => {
+    const st = rmSt(j);
+    if (j.gone && st === "todo") return "";
+    if (st === "inspected") { const x = rmIns(j); return `<div class="rm-act"><button class="rm-done" data-undo="${esc(j.key)}" title="Tap to undo">✓ Inspected ${stampTxt(x, d.date)}</button>${j.cleaned ? `<small class="muted">cleaned ${stampTxt(j.cleaned, d.date)}</small>` : ""}</div>`; }
+    if (st === "cleaned") return `<div class="rm-act"><button class="rm-clean" data-undo="${esc(j.key)}" title="Tap to undo">Cleaned ${stampTxt(j.cleaned, d.date)}</button>
+      ${canTick && mgr ? `<span class="row"><button class="btn small green" data-step="inspected" data-key="${esc(j.key)}">Pass</button><button class="btn small light" data-step="redo" data-key="${esc(j.key)}">Redo</button></span>` : `<small class="muted">waiting for inspection</small>`}</div>`;
+    return canTick ? `<div class="rm-act"><span class="row"><button class="btn small" data-step="cleaned" data-key="${esc(j.key)}">Cleaned</button>${mgr ? `<button class="btn small green" data-step="inspected" data-key="${esc(j.key)}">Pass</button>` : ""}</span></div>` : "";
+  };
+  const row = (j) => `<li class="st-${rmSt(j)} ${j.gone ? "isgone" : ""} ${j.arriving && rmSt(j) !== "inspected" && late ? "islate" : ""}">
+      <div><b>${esc(j.room)}</b><span class="muted">${info(j)}</span> ${badges(j)}${redoNote(j)}</div>${tick(j)}</li>`;
 
   const head = `<div class="filters noprint">
       <button class="chip ${d.date === today ? "on" : ""}" data-day="${today}">Today</button>
@@ -1203,37 +1215,41 @@ async function renderRooms(force) {
 
   if (rooms.view === "report") {
     const per = buildings.filter((b) => !rooms.building || b === rooms.building).map((b) => {
-      const js = live.filter((j) => j.building === b), dn = js.filter((j) => j.done);
-      return { b, n: js.length, done: dn.length, left: js.length - dn.length, last: dn.length ? Math.max(...dn.map((j) => j.done.at)) : null, lateArr: js.filter((j) => j.arriving && j.done && j.done.hm > d.checkIn).length };
+      const js = live.filter((j) => j.building === b), dn = js.filter((j) => rmSt(j) === "inspected");
+      return { b, n: js.length, done: dn.length, wait: js.filter((j) => rmSt(j) === "cleaned").length, left: js.length - dn.length, last: dn.length ? Math.max(...dn.map((j) => rmIns(j).at)) : null,
+        redo: js.reduce((a, j) => a + (j.redo ? j.redo.length : 0), 0), lateArr: js.filter((j) => j.arriving && rmIns(j) && rmIns(j).hm > d.checkIn).length };
     });
-    const doneLog = done.slice().sort((a, b) => a.done.at - b.done.at);
+    const doneLog = done.slice().sort((a, b) => rmIns(a).at - rmIns(b).at);
+    const redos = act.flatMap((j) => (j.redo || []).map((r) => ({ ...r, j })));
     app.innerHTML = head + `
-      <div class="tiles"><div class="tile"><b>${act.length}</b><span>Rooms</span></div><div class="tile"><b>${done.length}</b><span>Done</span></div>
+      <div class="tiles"><div class="tile"><b>${act.length}</b><span>Rooms</span></div><div class="tile"><b>${done.length}</b><span>Inspected</span></div>
         <div class="tile ${todo.length ? "red" : ""}"><b>${todo.length}</b><span>Not completed</span></div><div class="tile"><b>${jobs.filter((j) => j.gone).length}</b><span>Not needed</span></div></div>
-      <h3>By building</h3><div class="tablewrap"><table class="lntable"><thead><tr><th>Building</th><th>Rooms</th><th>Done</th><th>Not completed</th><th>Last done</th><th>Arrival rooms done after ${esc(d.checkIn)}</th></tr></thead>
-      <tbody>${per.map((r) => `<tr><td>${esc(r.b)}</td><td>${r.n}</td><td>${r.done}</td><td class="${r.left ? "neg" : ""}">${r.left}</td><td>${r.last ? hm(r.last) : "–"}</td><td class="${r.lateArr ? "neg" : ""}">${r.lateArr}</td></tr>`).join("")}</tbody></table></div>
-      <h3>Not completed</h3>${todo.length ? `<div class="tablewrap"><table class="lntable"><thead><tr><th>Building</th><th>Room</th><th>Job</th><th>Note</th></tr></thead><tbody>
-        ${todo.map((j) => `<tr><td>${esc(j.building)}</td><td>${esc(j.room)}</td><td>${RM_SHORT[j.kind]}</td><td>${j.arriving ? "Guest arriving: " + esc(j.arriving) : ""}${j.added ? " · new after " + esc(d.cutoff) : ""}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">Every room is done.</p>`}
-      <h3>Done, in order</h3>${doneLog.length ? `<div class="tablewrap"><table class="lntable"><thead><tr><th>Time</th><th>Building</th><th>Room</th><th>Job</th><th>By</th></tr></thead><tbody>
-        ${doneLog.map((j) => `<tr><td>${esc(j.done.hm)}${j.done.day !== d.date ? " (next day)" : ""}</td><td>${esc(j.building)}</td><td>${esc(j.room)}</td><td>${RM_SHORT[j.kind]}${j.arriving && j.done.hm > d.checkIn ? ` <span class="neg">· guest waiting</span>` : ""}</td><td>${esc(j.done.by)}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">Nothing ticked off yet.</p>`}`;
+      <h3>By building</h3><div class="tablewrap"><table class="lntable"><thead><tr><th>Building</th><th>Rooms</th><th>Inspected</th><th>Cleaned, not inspected</th><th>Not completed</th><th>Redos</th><th>Last inspected</th><th>Arrival rooms after ${esc(d.checkIn)}</th></tr></thead>
+      <tbody>${per.map((r) => `<tr><td>${esc(r.b)}</td><td>${r.n}</td><td>${r.done}</td><td>${r.wait}</td><td class="${r.left ? "neg" : ""}">${r.left}</td><td class="${r.redo ? "neg" : ""}">${r.redo}</td><td>${r.last ? hm(r.last) : "–"}</td><td class="${r.lateArr ? "neg" : ""}">${r.lateArr}</td></tr>`).join("")}</tbody></table></div>
+      <h3>Not completed</h3>${todo.length ? `<div class="tablewrap"><table class="lntable"><thead><tr><th>Building</th><th>Room</th><th>Job</th><th>Where it is</th><th>Note</th></tr></thead><tbody>
+        ${todo.map((j) => `<tr><td>${esc(j.building)}</td><td>${esc(j.room)}</td><td>${RM_SHORT[j.kind]}</td><td>${rmSt(j) === "cleaned" ? "Cleaned " + stampTxt(j.cleaned, d.date) + ", not inspected" : "Not cleaned"}</td><td>${j.arriving ? "Guest arriving: " + esc(j.arriving) : ""}${j.added ? " · new after " + esc(d.cutoff) : ""}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">Every room is done.</p>`}
+      <h3>Inspected, in order</h3>${doneLog.length ? `<div class="tablewrap"><table class="lntable"><thead><tr><th>Inspected</th><th>Building</th><th>Room</th><th>Job</th><th>Cleaned</th><th>Inspected by</th></tr></thead><tbody>
+        ${doneLog.map((j) => { const x = rmIns(j); return `<tr><td>${esc(x.hm)}${x.day !== d.date ? " (next day)" : ""}</td><td>${esc(j.building)}</td><td>${esc(j.room)}</td><td>${RM_SHORT[j.kind]}${j.arriving && x.hm > d.checkIn ? ` <span class="neg">· guest waiting</span>` : ""}</td><td>${j.cleaned ? stampTxt(j.cleaned, d.date) : x.notMarkedCleaned ? "<span class='neg'>not marked</span>" : "–"}</td><td>${esc(x.by)}</td></tr>`; }).join("")}</tbody></table></div>` : `<p class="muted">Nothing inspected yet.</p>`}
+      ${redos.length ? `<h3>Sent back to redo</h3><div class="tablewrap"><table class="lntable"><thead><tr><th>Time</th><th>Building</th><th>Room</th><th>Cleaned by</th><th>Supervisor</th><th>What was wrong</th></tr></thead><tbody>
+        ${redos.sort((a, b) => a.at - b.at).map((r) => `<tr><td>${esc(r.hm)}</td><td>${esc(r.j.building)}</td><td>${esc(r.j.room)}</td><td>${esc(r.cleanedBy || "–")}</td><td>${esc(r.by)}</td><td>${esc(r.note)}</td></tr>`).join("")}</tbody></table></div>` : ""}`;
   } else {
     app.innerHTML = head + `
-      <div class="tiles"><div class="tile"><b>${todo.length}</b><span>To do</span></div><div class="tile"><b>${done.length}</b><span>Done</span></div>
-        <div class="tile ${arrivals.length && late ? "red" : ""}"><b>${arrivals.length}</b><span>Needed for arrivals</span></div><div class="tile"><b>${act.length}</b><span>Rooms in total</span></div></div>
-      ${arrivals.length && canTick ? `<section class="card rm-b alert"><h3 style="margin:0 0 4px">${late ? "Guests can check in now — these rooms are not ready" : `Must be ready by ${esc(d.checkIn)} for arriving guests`}</h3>
+      <div class="tiles"><div class="tile"><b>${todo.length - waiting.length}</b><span>Not cleaned</span></div><div class="tile"><b>${waiting.length}</b><span>Waiting for inspection</span></div>
+        <div class="tile"><b>${done.length}</b><span>Inspected</span></div><div class="tile ${arrivals.length && late ? "red" : ""}"><b>${arrivals.length}</b><span>Arrival rooms not ready</span></div></div>
+      ${arrivals.length && canTick ? `<section class="card rm-b alert"><h3 style="margin:0 0 4px">${late ? "Guests can check in now — these rooms are not ready" : `Must be cleaned and inspected by ${esc(d.checkIn)} for arriving guests`}</h3>
         <ul class="rm">${arrivals.map((j) => row({ ...j, room: j.building + " · " + j.room })).join("")}</ul></section>` : ""}
       ${buildings.filter((b) => !rooms.building || b === rooms.building).map((b) => {
-        const js = d.jobs.filter((j) => j.building === b), ls = js.filter((j) => !j.gone), dn = ls.filter((j) => j.done);
-        const last = dn.length ? hm(Math.max(...dn.map((j) => j.done.at))) : null;
+        const js = d.jobs.filter((j) => j.building === b), ls = js.filter((j) => !j.gone), dn = ls.filter((j) => rmSt(j) === "inspected"), wt = ls.filter((j) => rmSt(j) === "cleaned");
+        const last = dn.length ? hm(Math.max(...dn.map((j) => rmIns(j).at))) : null;
         const blk = (d.blocked || []).filter((x) => x.building === b);
         return `<section class="card rm-b"><div class="rm-top"><h3 style="margin:0">${esc(b)}</h3>
-          <span class="rm-prog ${dn.length === ls.length && ls.length ? "all" : ""}">${dn.length}/${ls.length} done${last ? " · last " + last : ""}</span></div>
-          <div class="bar"><i style="width:${ls.length ? Math.round((dn.length / ls.length) * 100) : 0}%"></i></div>
+          <span class="rm-prog ${dn.length === ls.length && ls.length ? "all" : ""}">${dn.length}/${ls.length} inspected${wt.length ? ` · ${wt.length} waiting` : ""}${last ? " · last " + last : ""}</span></div>
+          <div class="bar"><i style="width:${ls.length ? Math.round((dn.length / ls.length) * 100) : 0}%"></i><i class="w" style="width:${ls.length ? Math.round((wt.length / ls.length) * 100) : 0}%"></i></div>
           ${["checkout", "change", "light", "empty"].map((k) => { const l = js.filter((j) => j.kind === k).sort((x, y) => x.room.localeCompare(y.room, "en", { numeric: true }));
-            return l.length ? `<h4 class="rm-h k-${k}">${RM_LABEL[k]} <span>${l.filter((j) => !j.gone && !j.done).length} to do</span></h4><ul class="rm">${l.map(row).join("")}</ul>` : ""; }).join("")}
+            return l.length ? `<h4 class="rm-h k-${k}">${RM_LABEL[k]} <span>${l.filter((j) => !j.gone && rmSt(j) !== "inspected").length} to do</span></h4><ul class="rm">${l.map(row).join("")}</ul>` : ""; }).join("")}
           ${blk.length ? `<h4 class="rm-h k-bl">Blocked in Beds24 <span>${blk.length}</span></h4><ul class="rm">${blk.map((x) => `<li><div><b>${esc(x.room)}</b><span class="muted"> · ${esc(x.note)}</span></div></li>`).join("")}</ul>` : ""}
         </section>`; }).join("") || `<div class="empty">No rooms found in Beds24 for this day.</div>`}
-      <p class="muted small-note">Linen changes: 4-night stays after 2 nights; 5 nights or more after every 3 nights; never on a Sunday (done on the Saturday). Stays of 3 nights or fewer get light cleans only.</p>`;
+      <p class="muted small-note">Linen changes: 4-night stays after 2 nights; 5 nights or more after every 3 nights; never on a Sunday (done on the Saturday). Stays of 3 nights or fewer get light cleans only. A room is complete only once a supervisor has inspected it.</p>`;
   }
 
   document.querySelectorAll("[data-day]").forEach((b) => (b.onclick = () => { rooms.date = b.dataset.day; renderRooms(); window.scrollTo(0, 0); }));
@@ -1242,16 +1258,59 @@ async function renderRooms(force) {
   $("#rmView").onclick = () => { rooms.view = rooms.view === "list" ? "report" : "list"; renderRooms(); };
   $("#rmRefresh").onclick = () => renderRooms(true);
   $("#rmPrint").onclick = () => window.print();
-  const send = async (key, undo, btn) => {
-    btn.disabled = true;
-    try {
-      const r = await api("rooms/done", { method: "POST", body: { date: d.date, key, undo } });
-      const j = d.jobs.find((x) => x.key === key); if (j) { if (r.job.done) j.done = r.job.done; else delete j.done; }
-      renderRooms();
-    } catch (e) { toast(e.message); btn.disabled = false; }
-  };
-  document.querySelectorAll("[data-done]").forEach((b) => (b.onclick = () => send(b.dataset.done, false, b)));
-  document.querySelectorAll("[data-undo]").forEach((b) => (b.onclick = () => { if (confirm("Undo — mark this room as not done?")) send(b.dataset.undo, true, b); }));
+  wireRoomSteps(d, () => renderRooms());
   // today's list refreshes every 2 minutes, so the supervisor sees rooms being done
   if (isToday) rooms.timer = setInterval(() => { if (state.tab === "rooms" && $("#sheet").classList.contains("hidden")) renderRooms(true); else clearInterval(rooms.timer); }, 120000);
+}
+
+// Cleaned / Pass / Redo / undo buttons (supervisor screen and housekeeper phone)
+function wireRoomSteps(d, again) {
+  const send = async (key, step, btn, note) => {
+    btn.disabled = true;
+    try {
+      const r = await api("rooms/done", { method: "POST", body: { date: d.date, key, step, note } });
+      const i = d.jobs.findIndex((x) => x.key === key); if (i >= 0) d.jobs[i] = r.job;
+      again();
+    } catch (e) { toast(e.message); btn.disabled = false; }
+  };
+  document.querySelectorAll("[data-step]").forEach((b) => (b.onclick = () => {
+    if (b.dataset.step !== "redo") return send(b.dataset.key, b.dataset.step, b);
+    const j = d.jobs.find((x) => x.key === b.dataset.key);
+    openSheet(`<h2>Redo ${esc(j.room)}</h2><p class="muted">The room goes back on the list${j.cleaned ? ` for ${esc(j.cleaned.by)}` : ""}. Say what must be done again.</p>
+      <textarea id="redoNote" class="t" rows="3" placeholder="e.g. bathroom floor not mopped, bed not made properly"></textarea>
+      <div class="row" style="margin-top:10px"><button class="btn light" data-close>Cancel</button><button class="btn" id="redoGo">Send back</button></div>`, (s) => {
+      s.querySelector("#redoGo").onclick = (e) => { const n = s.querySelector("#redoNote").value.trim(); if (!n) return toast("Say what must be redone"); s.classList.add("hidden"); send(j.key, "redo", e.target, n); };
+      s.querySelector("#redoNote").focus();
+    });
+  }));
+  document.querySelectorAll("[data-undo]").forEach((b) => (b.onclick = () => { if (confirm("Undo the last step for this room?")) send(b.dataset.undo, "undo", b); }));
+}
+
+// ---------- housekeeper's phone: today's rooms in her building, tap "Cleaned"
+async function renderHkRooms() {
+  const app = $("#app");
+  clearInterval(rooms.timer);
+  if (!mine.building) { toast("Choose your building first"); return renderMine(); }
+  app.innerHTML = `<p class="muted center pad">Getting your rooms…</p>`;
+  let d;
+  try { d = await api("rooms?building=" + encodeURIComponent(mine.building)); }
+  catch (e) { app.innerHTML = `<div class="empty">${esc(e.message)}</div><button class="btn light block" id="hkBack">Back</button>`; $("#hkBack").onclick = renderMine; return; }
+  const order = { checkout: 0, change: 1, light: 2, empty: 3 };
+  const js = d.jobs.slice().sort((a, b) => (b.arriving ? 1 : 0) - (a.arriving ? 1 : 0) || order[a.kind] - order[b.kind] || a.room.localeCompare(b.room, "en", { numeric: true }));
+  const left = js.filter((j) => rmSt(j) === "todo").length;
+  const st = (j) => { const s = rmSt(j);
+    if (s === "inspected") return `<span class="badge b-done">Passed ✓</span>`;
+    if (s === "cleaned") return `<button class="rm-clean" data-undo="${esc(j.key)}">Cleaned ${esc(j.cleaned.hm)} · waiting for supervisor</button>`;
+    return `<button class="btn small" data-step="cleaned" data-key="${esc(j.key)}">Cleaned</button>`; };
+  app.innerHTML = `<button class="btn light small" id="hkBack">‹ Back</button>
+    <h2 style="margin:10px 0 2px">My rooms · ${esc(mine.building)}</h2>
+    <p class="muted" style="margin:0 0 8px">${left} to clean · tap <b>Cleaned</b> when a room is finished. The supervisor checks it.</p>
+    ${d.provisional ? `<div class="warnline amber">This list is not fixed yet.</div>` : ""}
+    ${js.length ? `<ul class="rm hk">${js.map((j) => `<li class="st-${rmSt(j)} ${j.arriving && rmSt(j) !== "inspected" ? "islate" : ""}"><div><b>${esc(j.room)}</b> <span class="muted">· ${RM_SHORT[j.kind]}</span>
+      ${j.arriving ? `<span class="badge b-who">Guest arriving — ready by ${esc(d.checkIn)}</span>` : ""}${j.redo && j.redo.length && rmSt(j) === "todo" ? `<div class="small-note neg">Redo: ${esc(j.redo[j.redo.length - 1].note)}</div>` : ""}</div>${st(j)}</li>`).join("")}</ul>`
+      : `<div class="empty">No rooms for ${esc(mine.building)} today.</div>`}
+    <button class="btn light block" id="hkRefresh" style="margin-top:12px">Refresh</button>`;
+  $("#hkBack").onclick = renderMine;
+  $("#hkRefresh").onclick = renderHkRooms;
+  wireRoomSteps(d, renderHkRooms);
 }
