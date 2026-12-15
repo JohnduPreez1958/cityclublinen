@@ -436,3 +436,9 @@ ul.rm li.islate { background: var(--red-soft); }
 .tile.red b { color: var(--red); }
 td.neg, .neg { color: var(--red); }
 @media print { .rm-b { break-inside: auto; border: 0; padding: 0; } ul.rm li { font-size: 11px; padding: 2px 0; } ul.rm button.btn { display: none; } }
+
+/* reconciliation */
+.rcbox { padding: 10px 12px; margin: 8px 0; }
+.rcline { margin: 3px 0; font-size: 14px; }
+.lntable.recon tbody tr { cursor: pointer; }
+.lntable .pos { color: var(--green, #2e7d32); }

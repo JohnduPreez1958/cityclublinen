@@ -13,6 +13,16 @@ A separate app (not part of maintenance) that tracks the linen each housekeeper 
 
 Nothing is ever deleted. A mistake is fixed by a manager with **Correction** (e.g. −2 pillowcases) plus a reason, and every step is listed under **History**.
 
+## Reconciliation (checkouts by 11:30, turndowns by 15:30)
+
+- **Counting is compulsory.** When issuing, the photo of her slip is taken *and* the issuer types her own count of what she hands over (there is no "same as slip" button any more). When receiving, the photo of the return slip is taken *and* the receiver types her own count of dirty and clean linen.
+- **Every return is a checkout return or a turndown return.** The receiver ticks which one (on her phone the housekeeper ticks it), and enters the time she brought it in (it can be set earlier if counting happens later; a phone slip counts from the time it was sent). Checkout linen after 11:30 or turndown linen after 15:30 is marked **late**.
+- **Checkout status** = linen on her checkout slips − checkout linen back by 11:30.
+- **Turndown status** = linen on her stay-over slips + checkout linen still out at 15:30 − turndown linen back by 15:30 − linen she reported missing.
+- Both are shown on each sheet, as badges on Daily sheets, and on the **Reconcile** screen (per day, per building filter, print/PDF), which lists who has linen not back.
+- A housekeeper who works in **more than one building** that day is listed separately, with her buildings added together, so linen moved between buildings is not shown as a loss.
+- The times are in **Settings → Slip times** (checkout due by, turndown linen back by).
+
 ## Online slips (housekeepers' phones)
 
 - A manager creates a phone login for each housekeeper in **Settings → Housekeepers** ("Create phone login", or "Create logins for everyone", then "Print starting PINs"). She chooses her own PIN after the first login.
