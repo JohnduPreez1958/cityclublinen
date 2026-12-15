@@ -16,6 +16,7 @@ Nothing is ever deleted. A mistake is fixed by a manager with **Correction** (e.
 ## Reconciliation (checkouts by 11:30, turndowns by 15:30)
 
 - **Counting is compulsory.** When issuing, the photo of her slip is taken *and* the issuer types her own count of what she hands over (there is no "same as slip" button any more). When receiving, the photo of the return slip is taken *and* the receiver types her own count of dirty and clean linen.
+- **Her name is on every slip photo.** The app prints her name, building, which slip it is and the date and time along the bottom of the photo, so a photo seen on its own still shows who it belongs to. Choose the housekeeper before taking the photo (the app asks if you forget). Her name also shows on each slip thumbnail and in the photo view.
 - **Every return is a checkout return or a turndown return.** The receiver ticks which one (on her phone the housekeeper ticks it), and enters the time she brought it in (it can be set earlier if counting happens later; a phone slip counts from the time it was sent). Checkout linen after 11:30 or turndown linen after 15:30 is marked **late**.
 - **Checkout status** = linen on her checkout slips − checkout linen back by 11:30.
 - **Turndown status** = linen on her stay-over slips + checkout linen still out at 15:30 − turndown linen back by 15:30 − linen she reported missing.

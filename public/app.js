@@ -443,17 +443,29 @@ function qtyGrid(prefix, values = {}, signed = false) {
     <input type="number" inputmode="numeric" ${signed ? "" : 'min="0"'} max="999" step="1" class="t q" id="${prefix}_${t.id}" value="${values[t.id] || ""}" placeholder="0"></label>`).join("")}</div>`;
 }
 const readGrid = (root, prefix) => Object.fromEntries(lnTypes().map((t) => [t.id, +(root.querySelector(`#${prefix}_${t.id}`).value || 0)]));
-async function compressPhoto(file) {
+async function compressPhoto(file, label) {
   const img = await new Promise((resolve, reject) => { const i = new Image(); i.onload = () => resolve(i); i.onerror = reject; i.src = URL.createObjectURL(file); });
   const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
   const c = document.createElement("canvas");
   c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
-  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  const ctx = c.getContext("2d");
+  ctx.drawImage(img, 0, 0, c.width, c.height);
   URL.revokeObjectURL(img.src);
+  if (label) { // her name, building, slip and time printed on the photo itself
+    const fs = Math.max(16, Math.round(c.width / 30)), pad = Math.round(fs * 0.5);
+    ctx.font = `bold ${fs}px system-ui, sans-serif`;
+    const lines = []; let line = "";
+    for (const w of label.split(" ")) { const t = line ? line + " " + w : w; if (ctx.measureText(t).width > c.width - pad * 2 && line) { lines.push(line); line = w; } else line = t; }
+    lines.push(line);
+    const h = lines.length * fs * 1.25 + pad * 2;
+    ctx.fillStyle = "rgba(0,0,0,0.75)"; ctx.fillRect(0, c.height - h, c.width, h);
+    ctx.fillStyle = "#fff"; ctx.textBaseline = "top";
+    lines.forEach((l, i) => ctx.fillText(l, pad, c.height - h + pad + i * fs * 1.25));
+  }
   return c.toDataURL("image/jpeg", 0.75);
 }
 const photoUrl = (key) => `/api/photos/${encodeURIComponent(key)}?t=${encodeURIComponent(state.token)}`;
-const showPhoto = (key, back) => openSheet(`<h2>Her slip</h2><img class="full" src="${photoUrl(key)}" alt="Slip photo">
+const showPhoto = (key, back, title) => openSheet(`<h2>${esc(title || "Her slip")}</h2><img class="full" src="${photoUrl(key)}" alt="Slip photo">
   <button class="btn light block" id="phBack" style="margin-top:12px">Back</button>`, (s) => (s.querySelector("#phBack").onclick = back));
 
 // issuing: photo of her slip, what the slip asks for, and what is actually handed over
@@ -465,14 +477,18 @@ function photoField(p, title, btn = "Take photo of slip") {
       <span id="${p}Ph" class="muted small-note"></span></div>
     <label class="small-note"><input type="checkbox" id="${p}No"> No slip today (it will be flagged for the manager)</label>`;
 }
-function wirePhoto(s, p, after) {
+// label(): text to stamp on the slip photo (her name etc.); return null to stop if no housekeeper is chosen yet
+const stampTime = () => new Date().toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "Africa/Johannesburg" });
+function wirePhoto(s, p, after, label) {
   const st = { photo: null };
   const g = (id) => s.querySelector("#" + p + id);
   g("Cam").onchange = async (e) => {
     const f = e.target.files[0]; if (!f) return;
+    const lbl = label ? label() : undefined;
+    if (label && !lbl) { g("Ph").textContent = "Choose the housekeeper first, then take the photo"; e.target.value = ""; return; }
     g("Ph").textContent = "Saving photo…";
     try {
-      const dataUrl = await compressPhoto(f);
+      const dataUrl = await compressPhoto(f, lbl);
       const r = await api("photos", { method: "POST", body: { dataUrl } });
       st.photo = r.key; g("Img").src = dataUrl; g("Img").classList.remove("hidden"); g("Ph").textContent = "Photo saved ✓"; g("No").checked = false;
     } catch (er) { g("Ph").textContent = er.message; }
@@ -497,7 +513,7 @@ function issueFields(p, kind) {
     <p class="muted small-note" style="margin-top:6px">Count the linen as you hand it over and type your own count — do not copy the slip.</p>
     <p id="${p}Diff" class="warnline amber hidden" style="margin-top:8px"></p>`;
 }
-function wireIssueFields(s, p) {
+function wireIssueFields(s, p, who) {
   const g = (id) => s.querySelector("#" + p + id);
   let photo = () => ({ has: false });
   const check = () => {
@@ -512,7 +528,11 @@ function wireIssueFields(s, p) {
     g("Diff").innerHTML = diffs.length ? `<b>Not the same as her slip:</b><br>${diffs.map(esc).join("<br>")}<br><span class="small-note">If that is right (e.g. not enough stock), add a note. It will be flagged for the manager.</span>` : "";
   };
   s.querySelectorAll(".slipgrid input").forEach((x) => (x.oninput = check));
-  photo = wirePhoto(s, p, check);
+  photo = wirePhoto(s, p, check, () => {
+    const w = who(); if (!w) return null;
+    const k = s.querySelector("#" + p + "Kind").dataset.kind;
+    return `${w.name} · ${w.building || "?"} · ${k === "checkout" ? "Checkout slip" : k === "stay" ? "Stay-over slip" : "Slip"} · ${stampTime()}`;
+  });
   // checkout or stay-over slip; warn straight away if a checkout slip is late
   const kindBox = g("Kind"), times = linen.cfg.slipTimes || { checkoutBy: "11:30", stayFrom: "15:30" };
   const nowHM = () => new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "Africa/Johannesburg" });
@@ -557,7 +577,11 @@ function lnIssueForm() {
     <label class="f" for="liNote">Note (optional)</label><input id="liNote" class="t" maxlength="200">
     <p id="liErr" style="color:var(--red);min-height:1.2em"></p>
     <div class="row"><button class="btn light" data-close>Cancel</button><button class="btn gold" id="liSave">Issue</button></div>`, (s) => {
-    const readIssue = wireIssueFields(s, "is");
+    const readIssue = wireIssueFields(s, "is", () => {
+      const id = s.querySelector("#liHk").value, b = s.querySelector("#liB").value;
+      const name = id === NEW ? s.querySelector("#liNew").value.trim() : (hks.find((h) => h.id === id) || {}).name;
+      return name ? { name, building: b } : null;
+    });
     const sel = s.querySelector("#liHk");
     const showNew = () => { s.querySelector("#liNewBox").classList.toggle("hidden", sel.value !== NEW); if (sel.value === NEW) s.querySelector("#liNew").focus(); };
     sel.onchange = () => {
@@ -614,7 +638,7 @@ function lnDetail(sheet) {
     ${sheet.issues.filter((e) => e.late).map((e) => `<p class="warnline red">Checkout slip came in late, at ${esc(e.slipAt)} (due by ${esc((linen.cfg.slipTimes || {}).checkoutBy || "11:30")}).</p>`).join("")}
     ${t.noSlip ? `<p class="warnline amber">Linen was handed over or returned without a slip${t.noSlip > 1 ? ` (${t.noSlip} times)` : ""}.</p>` : ""}
     ${(sheet.requests || []).length ? `<div class="small-note" style="margin:6px 0">Sent from her phone: ${(sheet.requests || []).map((r) => `${kindName(r)} ${esc(r.atHM)}${r.late ? " (late)" : ""}${r.handledAt ? " ✓" : " — <b>waiting</b>"}`).join(" · ")}</div>` : ""}
-    ${slipPhotos.length ? `<div class="sliprow">${slipPhotos.map((e) => `<button class="slipbtn" data-ph="${esc(e.slipPhoto)}"><img src="${photoUrl(e.slipPhoto)}" alt="">${e.lbl} · ${new Date(e.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</button>`).join("")}</div>` : ""}
+    ${slipPhotos.length ? `<div class="sliprow">${slipPhotos.map((e) => `<button class="slipbtn" data-ph="${esc(e.slipPhoto)}" data-lbl="${esc(e.lbl)}"><img src="${photoUrl(e.slipPhoto)}" alt="">${e.lbl} · ${new Date(e.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</button>`).join("")}</div>` : ""}
     ${sheet.returns.length ? "" : `<p class="muted small-note">Unexplained shows once the linen has been counted back.</p>`}
     ${sheet.missing.length ? `<h3>Missing / damaged by apartment</h3>${sheet.missing.map((m) => `<div class="mline">
         <span><b>${esc(m.room)}</b> · ${m.qty} × ${esc(lnName(m.type))} · ${esc(m.reason)}${m.note ? ` <span class="muted">(${esc(m.note)})</span>` : ""}</span>
@@ -635,7 +659,7 @@ function lnDetail(sheet) {
     };
     s.querySelectorAll("[data-ok]").forEach((b) => (b.onclick = () => act("check", { missingId: b.dataset.ok, ok: true }).catch((e) => toast(e.message))));
     s.querySelectorAll("[data-no]").forEach((b) => (b.onclick = () => act("check", { missingId: b.dataset.no, ok: false }).catch((e) => toast(e.message))));
-    s.querySelectorAll("[data-ph]").forEach((b) => (b.onclick = () => showPhoto(b.dataset.ph, () => lnDetail(sheet))));
+    s.querySelectorAll("[data-ph]").forEach((b) => (b.onclick = () => showPhoto(b.dataset.ph, () => lnDetail(sheet), `${sheet.hkName} · ${sheet.building} · ${b.dataset.lbl}`)));
     const q = (id) => s.querySelector(id);
     if (q("#ldMore")) q("#ldMore").onclick = () => lnMoreForm(sheet, act);
     if (q("#ldRet")) q("#ldRet").onclick = () => lnReturnForm(sheet, false, act);
@@ -651,7 +675,7 @@ function lnMoreForm(sheet, act) {
     <label class="f" for="qNote">Note (optional)</label><input id="qNote" class="t" maxlength="200">
     <p id="qErr" style="color:var(--red);min-height:1.2em"></p>
     <div class="row"><button class="btn light" id="qBack">Back</button><button class="btn gold" id="qSave">Save</button></div>`, (s) => {
-    const readIssue = wireIssueFields(s, "mo");
+    const readIssue = wireIssueFields(s, "mo", () => ({ name: sheet.hkName, building: sheet.building }));
     s.querySelector("#qBack").onclick = () => lnDetail(sheet);
     s.querySelector("#qSave").onclick = () => act("issue", { ...readIssue(), note: s.querySelector("#qNote").value }).then(() => toast("Saved")).catch((e) => (s.querySelector("#qErr").textContent = e.message));
   });
@@ -699,7 +723,10 @@ function lnReturnForm(sheet, _x, act) {
       g("rtDiff").innerHTML = diffs.length ? `<b>Not the same as her slip:</b><br>${diffs.map(esc).join("<br>")}<br><span class="small-note">Count again with her there. If your count is right, save — it will be flagged for the manager.</span>` : "";
     };
     s.querySelectorAll(".slipgrid input").forEach((x) => (x.oninput = check));
-    photo = wirePhoto(s, "rt", check);
+    photo = wirePhoto(s, "rt", check, () => {
+      const k = s.querySelector("#rtRk").dataset.kind;
+      return `${sheet.hkName} · ${sheet.building} · ${k === "checkout" ? "Checkout return" : "Turndown return"} · ${stampTime()}`;
+    });
     const readKind = wireRetKind(s, "rt");
     g("qBack").onclick = () => lnDetail(sheet);
     g("qSave").onclick = () => {
