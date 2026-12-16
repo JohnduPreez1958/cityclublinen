@@ -1202,8 +1202,7 @@ function loadForm(m) {
   openSheet(`<h2>${m.kind === "line" ? "Hang a batch" : iron ? `Start ironing · ${esc(m.name)}` : `Start load · ${esc(m.id)}`}</h2>
     <p class="muted">${esc(m.name)}${m.kind === "line" ? ` · about ${Math.round(m.minutes / 6) / 10} h, then ${m.finishMinutes || prod.cfg.machines.find((x) => x.kind === "dry")?.finishMinutes || 20} min in a dryer` : iron ? "" : ` · ${m.minutes} min`}</p>
     ${m.kind === "dry" || m.kind === "line" ? fromField(m) : ""}
-    ${photoField("ld", "1. Photo of the load", "Take photo of load")}
-    <label class="f">2. What is in it</label>
+    <label class="f">What is in it</label>
     <div class="qgrid">${items.map((i) => `<label class="qrow"><span>${esc(i.name)}${m.cap[i.id] ? `<br><small class="muted">${iron ? `${m.cap[i.id]} per hour` : `full load ${m.cap[i.id]}`}</small>` : ""}</span>
       <input type="number" inputmode="numeric" min="0" max="999" class="t q" id="ld_${i.id}" placeholder="0"></label>`).join("")}</div>
     ${iron && Object.keys(m.cap).length ? `<p class="muted" id="ldTime" style="margin-top:8px"></p>` : ""}
@@ -1225,7 +1224,6 @@ function loadForm(m) {
       s.querySelector("#ldPct").textContent = pct + "%" + (pct > 105 ? " — too full" : pct && pct < 70 ? " — half empty" : "");
     };
     s.querySelectorAll(".qgrid input").forEach((x) => (x.oninput = upd));
-    const photo = wirePhoto(s, "ld");
     // picking a washer fills in what was in it; picking a batch from the lines ticks "finishing"
     const pickFrom = () => {
       const r = s.querySelector("[name=ldFrom]:checked"), src = r && [...prod.running, ...(prod.recentWash || [])].find((l) => l.key === r.value);
@@ -1242,12 +1240,11 @@ function loadForm(m) {
       const btn = s.querySelector("#ldSave"); btn.disabled = true;
       try {
         const fr = s.querySelector("[name=ldFrom]:checked");
-        await api("prod/loads", { method: "POST", body: { machine: m.id, from: fr && fr.value !== "none" ? fr.value : undefined, items: read(), photo: photo().slipPhoto, note: s.querySelector("#ldNote").value, finishing: !!(s.querySelector("#ldFin") || {}).checked } });
+        await api("prod/loads", { method: "POST", body: { machine: m.id, from: fr && fr.value !== "none" ? fr.value : undefined, items: read(), note: s.querySelector("#ldNote").value, finishing: !!(s.querySelector("#ldFin") || {}).checked } });
         toast(m.kind === "line" ? "Batch hung" : iron ? "Ironing started" : `${m.id} started`); $("#sheet").classList.add("hidden"); renderFloor();
       } catch (e) { s.querySelector("#ldErr").textContent = e.message; btn.disabled = false; }
     };
   });
-  const no = document.querySelector("#ldNo"); if (no) no.closest("label").classList.add("hidden"); // a load always needs a photo
 }
 
 // which washer (or batch on the lines) a dryer load / line batch comes from — the oldest finished one is chosen

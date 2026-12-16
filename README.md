@@ -57,7 +57,7 @@ After their first login, everyone chooses their own PIN. After changing `STAFF_P
 ## Laundry production (Machines and Shift report)
 
 - **Machines** shows every washer, dryer and the drying lines: free, running (with when it should be ready), or overdue (red).
-- To start a load: tap the machine → photo of the load → how many of each item. The app shows how full the load is against the full-load sizes; more than a full load needs a note. Dryers have a tick box for "finishing" towels and covers that came off the lines.
+- To start a load: tap the machine → how many of each item (no photo needed). The app shows how full the load is against the full-load sizes; more than a full load needs a note. Dryers have a tick box for "finishing" towels and covers that came off the lines.
 - **Only loading is tapped.** Emptying is worked out by the app:
   - Loading a **dryer** (or hanging a batch on the lines) asks **where it comes from**: the washer that finished longest ago is already chosen, and its contents are filled in (at most one full dryer load). That washer counts as **emptied at that moment** — so "waiting to be emptied" shows how long wet linen sat in the washer.
   - A wash that does not fit in one dryer: load the rest in another dryer and choose "*rest of the load*" (offered for 30 minutes).
