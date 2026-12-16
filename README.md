@@ -80,9 +80,33 @@ After their first login, everyone chooses their own PIN. After changing `STAFF_P
 
 Cut-off and check-in times are set at the top of the jobs part of `lib/rooms.mjs` (`CUTOFF`, `CHECK_IN`). Needs the `BEDS24_TOKEN` setting on this Netlify site: a read-only long life token from Beds24 (Settings → Marketplace → API). Beds24 properties are matched to buildings by name (e.g. "Wex 1 Apartments" → Wex). The token expires; make a new one in Beds24 and replace the value in Netlify.
 
+## Daily stock take (Stock take)
+
+Every day the linen in the laundry is counted in four areas, each under its own headings:
+
+1. **Laundry** – dirty, clean, washing, drying
+2. **Ironing** – waiting to iron, being ironed, ironed but not yet sent to the store room
+3. **Store room / issue room** – on the shelves
+4. **Dirty return area** – dirty, rejected, soaking, stain removal
+
+Each area can be counted by a different person (the app keeps who and when). When all four are counted, tap **Finish stock take**. A manager can reopen a finished count with a reason.
+
+**New stock** (new linen, back from repair …) and **write-offs** (stolen, rejected beyond use, worn out, sent for rags) are recorded on the same screen, with a reason and note; a manager can cancel a wrong one with a reason.
+
+The app then compares the count with the last one:
+
+**Expected = last count + new stock − written off − issued to housekeepers + returned by housekeepers** (issued and returned come from the daily sheets between the two counts, because linen out in the rooms is not in the laundry).
+**Difference = counted − expected**, per linen type, with the value at replacement cost. The last 31 days are listed under the screen.
+
+The first stock take is the opening stock. Linen on the beds and in the rooms is not part of this count.
+
+## Phones
+
+On a phone the bottom bar shows Daily sheets, Machines, Issue linen, Stock take and **More** (Reconcile, Rooms today, Shift report, Month report). Managers on a computer see every tab along the top.
+
 ## Later
 
-Total stock counts.
+Total stock counts including linen in the rooms.
 
 ## Running it locally
 

@@ -442,3 +442,12 @@ td.neg, .neg { color: var(--red); }
 .rcline { margin: 3px 0; font-size: 14px; }
 .lntable.recon tbody tr { cursor: pointer; }
 .lntable .pos { color: var(--green, #2e7d32); }
+
+/* stock take */
+.skareas { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px; }
+.skarea.done { border-left: 4px solid var(--green, #2e7d32); }
+.mline.voided > span:first-child { text-decoration: line-through; opacity: .6; }
+.lntable.stocktbl td { white-space: nowrap; }
+.lntable.stocktbl th { white-space: normal; min-width: 52px; }
+.moreitem { display: flex; align-items: center; gap: 10px; justify-content: flex-start; margin: 6px 0; text-align: left; }
+.moreitem .ico { line-height: 0; }

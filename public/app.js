@@ -56,6 +56,8 @@ const ICON = {
   month: svg('<path d="M3 21h18"/><rect x="5" y="11" width="3" height="7"/><rect x="10.5" y="6" width="3" height="12"/><rect x="16" y="9" width="3" height="9"/>'),
   floor: svg('<rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="13" r="4.5"/><path d="M7 6.5h2"/>'),
   rooms: svg('<path d="M3 21h18M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16"/><path d="M14 12h1"/>'),
+  more: svg('<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>'),
+  stock: svg('<path d="M3 7l9-4 9 4-9 4-9-4z"/><path d="M3 12l9 4 9-4M3 17l9 4 9-4"/>'),
   recon: svg('<path d="M9 11l2 2 4-4"/><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 17h8"/>'),
   shift: svg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
   setup: svg('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'),
@@ -99,13 +101,21 @@ function render() {
     return renderMine();
   }
   const mgr = state.user.role === "manager";
-  const tabs = [["day", ICON.day, "Daily sheets"], ["recon", ICON.recon, "Reconcile"], ["issue", ICON.plus, "Issue linen"], ["rooms", ICON.rooms, "Rooms today"], ["floor", ICON.floor, "Machines"], ["shift", ICON.shift, "Shift report"], ["month", ICON.month, "Month report"]];
+  const tabs = [["day", ICON.day, "Daily sheets"], ["recon", ICON.recon, "Reconcile"], ["issue", ICON.plus, "Issue linen"], ["rooms", ICON.rooms, "Rooms today"], ["floor", ICON.floor, "Machines"], ["stock", ICON.stock, "Stock take"], ["shift", ICON.shift, "Shift report"], ["month", ICON.month, "Month report"]];
   if (mgr) tabs.push(["setup", ICON.setup, "Settings"]);
   document.body.classList.toggle("navtop", mgr);
-  $("#tabs").innerHTML = tabs.map(([id, icon, label]) => `<button data-tab="${id}" class="${state.tab === id ? "on" : ""} ${id === "issue" ? "plus" : ""}">
-    <span class="ico">${icon}</span><span class="lbl">${label}</span></button>`).join("");
+  // phones (bottom bar): five buttons, the rest under "More"
+  const MAIN = ["day", "floor", "issue", "stock"];
+  const shown = mgr ? tabs : [...MAIN.map((id) => tabs.find((t) => t[0] === id)), ["more", ICON.more, "More"]];
+  const extra = tabs.filter((t) => !MAIN.includes(t[0]));
+  const moreOn = !mgr && extra.some((t) => t[0] === state.tab);
+  $("#tabs").innerHTML = shown.map(([id, icon, label]) => `<button data-tab="${id}" class="${state.tab === id || (id === "more" && moreOn) ? "on" : ""} ${id === "issue" ? "plus" : ""}">
+    <span class="ico">${icon}</span><span class="lbl">${id === "more" && moreOn ? esc(extra.find((t) => t[0] === state.tab)[2]) : label}</span></button>`).join("");
   document.querySelectorAll("#tabs button").forEach((b) => (b.onclick = () => {
     if (b.dataset.tab === "issue") return lnIssueForm();
+    if (b.dataset.tab === "more") return openSheet(`<h2>More</h2>${extra.map(([id, icon, label]) => `<button class="btn light block moreitem" data-go="${id}"><span class="ico">${icon}</span>${label}</button>`).join("")}
+      <button class="btn light block" data-close style="margin-top:10px">Close</button>`, (sh) => sh.querySelectorAll("[data-go]").forEach((x) => (x.onclick = () => {
+        state.tab = x.dataset.go; if (state.tab === "day") linen.sheets = null; render(); window.scrollTo(0, 0); })));
     state.tab = b.dataset.tab; if (state.tab === "day") linen.sheets = null; // always fresh (new slips from phones)
     render(); window.scrollTo(0, 0);
   }));
@@ -115,6 +125,7 @@ function render() {
   if (state.tab === "shift") return renderShift();
   if (state.tab === "rooms") return renderRooms();
   if (state.tab === "recon") return renderRecon();
+  if (state.tab === "stock") return renderStock();
   if (state.tab === "month") return renderLinenMonth("");
   if (state.tab === "setup" && mgr) return renderLinenSetup("");
   return renderLinen();
@@ -374,6 +385,102 @@ async function renderRecon() {
     openSheet(`<h2>${esc(p.name)}</h2><p class="muted">Sheets on ${esc(linen.date)}</p>${p.list.map((s) => `<button class="btn light block" data-open="${s.id}" style="margin:6px 0">${esc(s.building)} · ${esc(s.ref)}</button>`).join("")}
       <button class="btn light block" data-close>Close</button>`, (s) => s.querySelectorAll("[data-open]").forEach((b) => (b.onclick = () => lnDetail(p.list.find((x) => x.id === b.dataset.open)))));
   }));
+}
+
+// ---------- daily stock take: count the four areas, compare with yesterday ± movements
+const stock = { date: null, data: null };
+async function renderStock(force) {
+  const app = $("#app");
+  stock.date = stock.date || linen.cfg.today;
+  if (force || !stock.data || stock.data.day.date !== stock.date) {
+    app.innerHTML = `<p class="muted center pad">Loading the stock take…</p>`;
+    try { stock.data = await api("stock/" + stock.date); } catch (e) { app.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  }
+  const { day, recon: r, areas } = stock.data, mgr = state.user.role === "manager";
+  const isToday = stock.date === stock.data.today;
+  const done = areas.filter((a) => day.areas[a.id]).length;
+  const sumO = (o) => lnSum(o || {});
+  const areaTotal = (a) => a.places.reduce((n, p) => n + sumO(day.areas[a.id]?.counts?.[p.id]), 0);
+  const hm2 = (t) => new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "Africa/Johannesburg" });
+  const ids = lnTypes().map((t) => t.id);
+  const cell = (o, k, sign = "") => { const v = (o || {})[k] || 0; return v ? sign + v : "–"; };
+  const dval = (k) => (r.diff || {})[k] || 0;
+  const lost = ids.reduce((a, k) => a + Math.min(0, dval(k)) * lnCost(k), 0);
+  const status = day.finished ? `<span class="badge b-done">Finished by ${esc(day.finished.by)} at ${hm2(day.finished.at)}</span>`
+    : done ? `<span class="badge b-in_progress">${done} of ${areas.length} areas counted</span>` : `<span class="badge b-waiting">Not started</span>`;
+  const reconTable = r.opening
+    ? `<p class="muted">This is the first stock take — it becomes the opening stock. From the next count on, the app compares each count with the one before.</p>`
+    : `<p class="muted small-note" style="margin-top:-4px">Last count: ${esc(r.prevDate)} at ${hm2(r.prevAt)}. Issued and returned come from the housekeepers' sheets in between.${day.finished ? "" : " <b>Not finished yet — figures so far.</b>"}</p>
+      <div class="tablewrap"><table class="lntable stocktbl"><thead><tr><th>Linen</th><th>Last count</th><th>+ New stock</th><th>− Written off</th><th>− Issued</th><th>+ Returned</th><th>= Expected</th><th>Counted</th><th>Difference</th></tr></thead>
+      <tbody>${ids.map((k) => `<tr><td>${esc(lnName(k))}</td><td>${cell(r.before, k)}</td><td>${cell(r.newStock, k, "+")}</td><td>${cell(r.writtenOff, k, "−")}</td><td>${cell(r.issued, k, "−")}</td><td>${cell(r.returned, k, "+")}</td>
+        <td><b>${r.expected[k] || 0}</b></td><td><b>${r.counted[k] || 0}</b></td><td class="${dval(k) < 0 ? "neg" : dval(k) > 0 ? "pos" : ""}"><b>${dval(k) > 0 ? "+" : ""}${dval(k)}</b></td></tr>`).join("")}</tbody>
+      <tfoot><tr><td>Total</td><td>${sumO(r.before)}</td><td>${sumO(r.newStock)}</td><td>${sumO(r.writtenOff)}</td><td>${sumO(r.issued)}</td><td>${sumO(r.returned)}</td><td>${sumO(r.expected)}</td><td>${sumO(r.counted)}</td><td>${sumO(r.diff) > 0 ? "+" : ""}${sumO(r.diff)}</td></tr></tfoot></table></div>
+      ${lost ? `<p class="warnline red">Short against expected: ${rand(-lost)} at replacement cost.</p>` : ""}`;
+  const movesHere = day.moves || [];
+  app.innerHTML = `<div class="filters"><input type="date" id="skDate" class="t" value="${esc(stock.date)}" max="${esc(stock.data.today)}" style="max-width:170px"></div>
+    <div class="badges" style="margin:4px 0 10px">${status}</div>
+    <h3>1. Count the four areas</h3>
+    <div class="skareas">${areas.map((a) => `<div class="card skarea ${day.areas[a.id] ? "done" : ""}">
+      <div class="mhead"><div><b>${esc(a.name)}</b><div class="small-note muted">${esc(a.places.map((p) => p.name).join(" · "))}</div>
+        ${day.areas[a.id] ? `<div class="small-note">${areaTotal(a)} pieces · counted by ${esc(day.areas[a.id].by)} at ${hm2(day.areas[a.id].at)}</div>` : ""}</div>
+      ${day.finished ? "" : `<button class="btn ${day.areas[a.id] ? "light" : "gold"} small" data-count="${a.id}">${day.areas[a.id] ? "Recount" : "Count"}</button>`}</div></div>`).join("")}</div>
+    ${day.finished ? (mgr ? `<button class="btn light" id="skReopen">Reopen (manager)</button>` : "")
+      : `<button class="btn green block" id="skFinish" ${done < areas.length ? "disabled" : ""} style="margin:10px 0">Finish stock take${done < areas.length ? ` (${areas.length - done} area${areas.length - done === 1 ? "" : "s"} still to count)` : ""}</button>`}
+    <h3>2. New stock and write-offs</h3>
+    ${isToday ? `<div class="row"><button class="btn" id="skIn">+ New stock into laundry</button><button class="btn light" id="skOut">− Write off (stolen, rejected …)</button></div>` : ""}
+    ${movesHere.length ? movesHere.map((m) => `<div class="mline ${m.voided ? "voided" : ""}"><span><b>${m.kind === "in" ? "+ New stock" : "− Written off"}</b> · ${esc(m.reason)} · ${esc(typesText(m.items))}${m.note ? ` <span class="muted">(${esc(m.note)})</span>` : ""}
+        <span class="small-note muted">· ${esc(m.by)} ${hm2(m.at)}</span>${m.voided ? ` <span class="badge b-out">Cancelled: ${esc(m.voided.note)}</span>` : ""}</span>
+        ${mgr && !m.voided ? `<button class="btn light small" data-void="${m.id}">Cancel</button>` : ""}</div>`).join("") : `<p class="muted">None recorded on this day.</p>`}
+    <h3>3. Compared with the last count</h3>
+    ${reconTable}
+    <details class="hist" style="margin-top:10px"><summary>Count per area</summary>
+      <div class="tablewrap"><table class="lntable"><thead><tr><th>Linen</th>${areas.map((a) => `<th>${esc(a.name)}</th>`).join("")}<th>Total</th></tr></thead>
+      <tbody>${ids.map((k) => `<tr><td>${esc(lnName(k))}</td>${areas.map((a) => `<td>${a.places.reduce((n, p) => n + ((day.areas[a.id]?.counts?.[p.id] || {})[k] || 0), 0) || "–"}</td>`).join("")}<td><b>${r.counted[k] || 0}</b></td></tr>`).join("")}</tbody></table></div>
+      ${areas.map((a) => day.areas[a.id] ? `<div class="small-note" style="margin:4px 0"><b>${esc(a.name)}:</b> ${a.places.map((p) => `${esc(p.name)} — ${esc(typesText(day.areas[a.id].counts[p.id] || {})) || "none"}`).join("; ")}</div>` : "").join("")}</details>
+    <details class="hist" id="skHist"><summary>Last 31 days</summary><div id="skHistBody" class="muted">Loading…</div></details>
+    <button class="btn light" onclick="window.print()" style="margin-top:12px">Print / save as PDF</button>`;
+  $("#skDate").onchange = (e) => { if (e.target.value) { stock.date = e.target.value; renderStock(); } };
+  const post = async (action, b) => { stock.data = await api(`stock/${stock.date}/${action}`, { method: "POST", body: b }); $("#sheet").classList.add("hidden"); renderStock(); };
+  app.querySelectorAll("[data-count]").forEach((b) => (b.onclick = () => stockCountForm(areas.find((a) => a.id === b.dataset.count), day, post)));
+  if ($("#skFinish")) $("#skFinish").onclick = () => post("finish", {}).then(() => toast("Stock take finished")).catch((e) => toast(e.message));
+  if ($("#skReopen")) $("#skReopen").onclick = () => { const note = prompt("Why is the stock take reopened?"); if (note) post("reopen", { note }).catch((e) => toast(e.message)); };
+  if ($("#skIn")) $("#skIn").onclick = () => stockMoveForm("in", post);
+  if ($("#skOut")) $("#skOut").onclick = () => stockMoveForm("out", post);
+  app.querySelectorAll("[data-void]").forEach((b) => (b.onclick = () => { const note = prompt("Why is it cancelled?"); if (note) post("void", { id: b.dataset.void, note }).then(() => toast("Cancelled")).catch((e) => toast(e.message)); }));
+  $("#skHist").ontoggle = async () => {
+    if (!$("#skHist").open || $("#skHist").dataset.loaded) return;
+    try {
+      const h = (await api("stock/history")).history; $("#skHist").dataset.loaded = 1;
+      $("#skHistBody").innerHTML = h.length ? `<div class="tablewrap"><table class="lntable"><thead><tr><th>Date</th><th>Counted</th><th>Difference</th><th>Value</th><th>Which</th></tr></thead><tbody>${h.map((x) => {
+        const d = x.diff ? lnSum(x.diff) : 0, v = x.diff ? Object.entries(x.diff).reduce((a, [k, n]) => a + Math.min(0, n) * lnCost(k), 0) : 0;
+        return `<tr><td>${esc(x.date)}</td><td>${lnSum(x.counted)}</td><td class="${d < 0 ? "neg" : ""}">${x.opening ? "opening" : (d > 0 ? "+" : "") + d}</td><td>${v ? rand(-v) : "–"}</td><td class="small-note">${x.diff ? esc(Object.entries(x.diff).filter(([, n]) => n).map(([k, n]) => `${n > 0 ? "+" : ""}${n} ${lnName(k).toLowerCase()}`).join(", ")) : ""}</td></tr>`; }).join("")}</tbody></table></div>` : "No finished stock takes yet.";
+    } catch (e) { $("#skHistBody").textContent = e.message; }
+  };
+}
+function stockCountForm(a, day, post) {
+  const have = day.areas[a.id]?.counts || {};
+  openSheet(`<h2>Count · ${esc(a.name)}</h2><p class="muted">Count every piece in this area, place by place. Leave empty for none.</p>
+    ${a.places.map((p) => `<h3>${esc(p.name)}</h3>${qtyGrid("sk_" + p.id, have[p.id] || {})}`).join("")}
+    <p id="skErr" style="color:var(--red);min-height:1.2em"></p>
+    <div class="row"><button class="btn light" data-close>Cancel</button><button class="btn gold" id="skSave">Save count</button></div>`, (s) => {
+    s.querySelector("#skSave").onclick = () => {
+      const counts = Object.fromEntries(a.places.map((p) => [p.id, readGrid(s, "sk_" + p.id)]));
+      post("area", { area: a.id, counts }).then(() => toast(a.name + " saved")).catch((e) => (s.querySelector("#skErr").textContent = e.message));
+    };
+  });
+}
+function stockMoveForm(kind, post) {
+  const reasons = kind === "in" ? stock.data.inReasons : stock.data.outReasons;
+  openSheet(`<h2>${kind === "in" ? "New stock into the laundry" : "Write off stock"}</h2>
+    <p class="muted">${kind === "in" ? "Linen added to the laundry's stock (new linen, back from repair …)." : "Linen that leaves the stock for good: stolen, rejected and thrown out, worn out."}</p>
+    <label class="f" for="mvR">Reason</label><select id="mvR" class="t">${reasons.map((x) => `<option>${esc(x)}</option>`).join("")}</select>
+    <label class="f">How many</label>${qtyGrid("mv")}
+    <label class="f" for="mvN">Note${kind === "out" ? " (e.g. which building, who reported it)" : " (e.g. supplier, invoice number)"}</label><input id="mvN" class="t" maxlength="200">
+    <p id="mvErr" style="color:var(--red);min-height:1.2em"></p>
+    <div class="row"><button class="btn light" data-close>Cancel</button><button class="btn ${kind === "in" ? "gold" : "green"}" id="mvSave">Save</button></div>`, (s) => {
+    s.querySelector("#mvSave").onclick = () => post("move", { kind, reason: s.querySelector("#mvR").value, items: readGrid(s, "mv"), note: s.querySelector("#mvN").value })
+      .then(() => toast("Saved")).catch((e) => (s.querySelector("#mvErr").textContent = e.message));
+  });
 }
 
 async function renderLinen() {
