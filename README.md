@@ -96,7 +96,7 @@ Each area can be counted by a different person (the app keeps who and when). Whe
 The app then compares the count with the last one:
 
 **Expected = last count + new stock − written off − issued to housekeepers + returned by housekeepers** (issued and returned come from the daily sheets, because the count is only the linen over and above what is in the rooms).
-The count is normally done before linen is issued. If some is issued early, while the count is still going on, it is still right: issued linen is timed against the store room's count, dirty linen returned against the dirty return area's count, and unused clean linen returned against the store room's count. Linen issued after the store room was counted falls into the next day's comparison.
+The count is normally done before linen is issued. If some is issued early, while the count is still going on, it is still right: issued linen is timed against the store room's count, dirty linen returned against the dirty return area's count, and unused clean linen returned against the store room's count. Linen issued after the store room was counted falls into the next day's comparison. Counting normally starts at 07:00 and issuing at 09:30. If someone opens **Issue linen** or **Hand over** before today's store room has been counted, the app shows a red warning ("Store room not counted yet"); it does not stop the issue.
 **Difference = counted − expected**, per linen type, with the value at replacement cost. The last 31 days are listed under the screen.
 
 The first stock take is the opening stock. Linen on the beds and in the rooms is not part of this count.

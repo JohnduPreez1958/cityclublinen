@@ -483,6 +483,16 @@ function stockMoveForm(kind, post) {
   });
 }
 
+// before issuing: warn if today's store room has not been counted yet (it does not stop the issue)
+async function storeWarn(s) {
+  try {
+    const r = await api(`stock/${linen.cfg.today}?check=store`);
+    if (r.storeCounted || !s.isConnected) return;
+    const panel = s.querySelector(".panel"), h = panel && panel.querySelector("h2");
+    if (h) h.insertAdjacentHTML("afterend", `<p class="warnline red"><b>Store room not counted yet</b> — count it in Stock take before issuing linen, so today's stock take is right.</p>`);
+  } catch { /* no warning if the check fails */ }
+}
+
 async function renderLinen() {
   const app = $("#app");
   if (!linen.cfg) {  // (loaded at login)
@@ -684,6 +694,7 @@ function lnIssueForm() {
     <label class="f" for="liNote">Note (optional)</label><input id="liNote" class="t" maxlength="200">
     <p id="liErr" style="color:var(--red);min-height:1.2em"></p>
     <div class="row"><button class="btn light" data-close>Cancel</button><button class="btn gold" id="liSave">Issue</button></div>`, (s) => {
+    storeWarn(s);
     const readIssue = wireIssueFields(s, "is", () => {
       const id = s.querySelector("#liHk").value, b = s.querySelector("#liB").value;
       const name = id === NEW ? s.querySelector("#liNew").value.trim() : (hks.find((h) => h.id === id) || {}).name;
@@ -782,6 +793,7 @@ function lnMoreForm(sheet, act) {
     <label class="f" for="qNote">Note (optional)</label><input id="qNote" class="t" maxlength="200">
     <p id="qErr" style="color:var(--red);min-height:1.2em"></p>
     <div class="row"><button class="btn light" id="qBack">Back</button><button class="btn gold" id="qSave">Save</button></div>`, (s) => {
+    storeWarn(s);
     const readIssue = wireIssueFields(s, "mo", () => ({ name: sheet.hkName, building: sheet.building }));
     s.querySelector("#qBack").onclick = () => lnDetail(sheet);
     s.querySelector("#qSave").onclick = () => act("issue", { ...readIssue(), note: s.querySelector("#qNote").value }).then(() => toast("Saved")).catch((e) => (s.querySelector("#qErr").textContent = e.message));
@@ -1396,6 +1408,7 @@ function handOver(sheet, r) {
       box.classList.toggle("hidden", !d.length);
       box.innerHTML = d.length ? `<b>Not the same as her slip:</b> ${esc(d.map((k) => `${lnName(k)} ${r.items[k] || 0} → ${+(s.querySelector("#ho_" + k).value || 0)}`).join(", "))}. Add a note why.` : "";
     };
+    storeWarn(s);
     s.querySelectorAll(".slipgrid input").forEach((x) => (x.oninput = check));
     s.querySelector("#hoSave").onclick = () => slipAct(sheet, "issue", { requestId: r.id, items: Object.fromEntries(ids.map((k) => [k, +(s.querySelector("#ho_" + k).value || 0)])), note: s.querySelector("#hoNote").value })
       .then(() => toast("Handed over")).catch((e) => (s.querySelector("#hoErr").textContent = e.message));
