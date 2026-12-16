@@ -453,3 +453,13 @@ td.neg, .neg { color: var(--red); }
 .moreitem .ico { line-height: 0; }
 .shortbox { margin: 8px 0; }
 .why { color: #8a5a00; margin-top: 2px; }
+
+/* linen still out */
+.outpanel { padding: 10px 12px; margin: 8px 0 12px; border-left: 4px solid var(--red, #c62828); }
+.outpanel.ok { border-left-color: var(--green, #2e7d32); }
+.outrow { display: flex; justify-content: space-between; gap: 10px; padding: 8px 6px; border-top: 1px solid var(--line, #e5e0d5); cursor: pointer; }
+.outrow .outlbl { text-align: right; font-weight: 700; white-space: nowrap; font-size: 14px; }
+.outrow .outlbl span { font-weight: 500; font-size: 12px; }
+.outrow.lv3 { background: #fdecea; } .outrow.lv3 .outlbl { color: #b3261e; }
+.outrow.lv2 { background: #fff4e0; } .outrow.lv2 .outlbl { color: #8a5a00; }
+.outrow.lv1 .outlbl { color: var(--muted, #777); }

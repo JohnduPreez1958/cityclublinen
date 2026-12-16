@@ -352,6 +352,50 @@ function wireRetKind(s, p) {
   return () => ({ returnKind: box.dataset.kind, ...(at ? { receivedHM: at.value } : {}) });
 }
 
+// ---------- housekeepers who still have linen out (today, and earlier days not yet settled)
+// still out = issued − returned (dirty + clean) − reported missing. Grouped per housekeeper (all her buildings that day).
+function stillOutRows(sheets, todayStr) {
+  const T = lnTimes(), now = nowCT(), groups = {};
+  for (const s of sheets) { if (s.approved) continue; (groups[s.date + "|" + s.housekeeper] = groups[s.date + "|" + s.housekeeper] || []).push(s); }
+  const rows = [];
+  for (const list of Object.values(groups)) {
+    const t = {}; for (const s of list) for (const [k, v] of Object.entries(lnTotals(s).unexplained)) t[k] = (t[k] || 0) + v;
+    const out = Object.fromEntries(Object.entries(t).filter(([, v]) => v > 0)), n = lnSum(out);
+    if (!n) continue;
+    const r = lnRecon(list), date = list[0].date, earlier = date < todayStr;
+    const level = earlier ? 3 : now > T.turndownBy ? 3 : r.co.stillN && now > T.checkoutBy ? 2 : 1;
+    const label = earlier ? `Not returned since ${date}` : level === 3 ? `Overdue (after ${T.turndownBy})` : level === 2 ? `Checkout linen overdue (${r.co.stillN} after ${T.checkoutBy})` : "Out — not due yet";
+    const last = list.flatMap((s) => s.returns || []).filter((e) => e.shortReason).sort((a, b) => a.at - b.at).pop();
+    rows.push({ list, name: list[0].hkName, date, out, n, level, label, why: last });
+  }
+  return rows.sort((a, b) => b.level - a.level || b.n - a.n);
+}
+function stillOutPanel(rows) {
+  if (!rows.length) return `<div class="card outpanel ok"><b>Linen still out:</b> none — every housekeeper has returned her linen ✓</div>`;
+  const bad = rows.filter((r) => r.level >= 2).length;
+  return `<div class="card outpanel"><div class="mhead"><b>Linen still out · ${rows.length} housekeeper${rows.length === 1 ? "" : "s"}${bad ? ` · <span class="neg">${bad} overdue</span>` : ""}</b></div>
+    ${rows.map((r, i) => `<div class="outrow lv${r.level}" data-out="${i}"><div><b>${esc(r.name)}</b> · ${r.list.map((s) => esc(s.building)).join(" + ")}
+        <div class="small-note">${esc(typesText(r.out))}${r.why ? ` · <span class="why">${esc(r.why.shortReason)}${r.why.shortNote ? " — " + esc(r.why.shortNote) : ""}</span>` : ""}</div></div>
+      <div class="outlbl">${r.n} out<br><span>${esc(r.label)}</span></div></div>`).join("")}</div>`;
+}
+function wireStillOut(root, rows) {
+  root.querySelectorAll("[data-out]").forEach((el) => (el.onclick = () => {
+    const r = rows[+el.dataset.out];
+    if (r.list.length === 1) return lnDetail(r.list[0]);
+    openSheet(`<h2>${esc(r.name)}</h2><p class="muted">${esc(r.date)}</p>${r.list.map((s) => `<button class="btn light block" data-open="${s.id}" style="margin:6px 0">${esc(s.building)} · ${esc(s.ref)}</button>`).join("")}
+      <button class="btn light block" data-close>Close</button>`, (sh) => sh.querySelectorAll("[data-open]").forEach((b) => (b.onclick = () => lnDetail(r.list.find((x) => x.id === b.dataset.open)))));
+  }));
+}
+// unapproved sheets from the last 7 days before today (linen never returned)
+async function olderOpen() {
+  const t = linen.cfg.today;
+  if (linen.older && linen.older.today === t && Date.now() - linen.older.at < 120000) return linen.older.list;
+  const from = new Date(Date.parse(t) - 7 * 864e5).toISOString().slice(0, 10), to = new Date(Date.parse(t) - 864e5).toISOString().slice(0, 10);
+  try { const r = await api(`sheets?from=${from}&to=${to}`); linen.older = { today: t, at: Date.now(), list: r.sheets.filter((s) => !s.approved) }; }
+  catch { linen.older = { today: t, at: Date.now(), list: [] }; }
+  return linen.older.list;
+}
+
 // the latest reason given for linen not coming back, for one kind of return
 const whyText = (list, kind) => {
   const e = list.flatMap((sh) => sh.returns || []).filter((x) => x.returnKind === kind && x.shortReason).sort((a, b) => a.at - b.at).pop();
@@ -388,6 +432,7 @@ async function renderRecon() {
   const coShort = single.filter((p) => p.r.co.notBackN), tdShort = single.filter((p) => p.r.td.notBackN);
   const multiShort = multi.filter((p) => p.r.co.notBackN || p.r.td.notBackN);
   const noKind = linen.sheets.list.filter((s) => s.returns.some((e) => !e.correction && !e.returnKind)).length;
+  const outRows = stillOutRows([...(isToday ? (await olderOpen()) : []), ...linen.sheets.list].filter((s) => !linen.building || s.building === linen.building), linen.cfg.today);
   app.innerHTML = `<div class="filters">
       <input type="date" id="rcDate" class="t" value="${esc(linen.date)}" style="max-width:170px">
       <select id="rcB"><option value="">All buildings</option>${linen.cfg.buildings.map((b) => `<option ${linen.building === b ? "selected" : ""}>${esc(b)}</option>`).join("")}</select></div>
@@ -398,6 +443,7 @@ async function renderRecon() {
     </div>
     ${isToday && now <= T.checkoutBy ? `<p class="warnline amber">It is ${now} — the checkout check is at ${T.checkoutBy}. Figures so far.</p>` : isToday && now <= T.turndownBy ? `<p class="warnline amber">It is ${now} — the turndown check is at ${T.turndownBy}. Turndown figures so far.</p>` : ""}
     ${noKind ? `<p class="muted small-note">${noKind} sheet${noKind === 1 ? " has returns" : "s have returns"} recorded before checkout/turndown returns were added — those are only in the day's Unexplained on Daily sheets.</p>` : ""}
+    ${stillOutPanel(outRows)}
     <h3>Checkouts — linen not back by ${T.checkoutBy}</h3>
     ${tbl(coHead, coRows(single), "No checkout slips on this day.")}
     <h3>Turndowns — linen not back by ${T.turndownBy} (including checkout linen still out)</h3>
@@ -406,6 +452,7 @@ async function renderRecon() {
     <p class="muted small-note" style="margin-top:-4px">Her buildings are added together, so linen she moved from one building to another does not show as short. Open each building's sheet to check where it went.</p>
     ${multi.length ? `<h4>Checkouts</h4>${tbl(coHead, coRows(multi), "No checkout slips.")}<h4>Turndowns</h4>${tbl(tdHead, tdRows(multi), "No stay-over slips.")}` : `<p class="muted">Nobody worked in more than one building on this day.</p>`}
     <button class="btn light" onclick="window.print()" style="margin-top:12px">Print / save as PDF</button>`;
+  wireStillOut(app, outRows);
   $("#rcDate").onchange = (e) => { if (e.target.value) { linen.date = e.target.value; renderRecon(); } };
   $("#rcB").onchange = (e) => { linen.building = e.target.value; renderRecon(); };
   app.querySelectorAll("[data-hk]").forEach((tr) => (tr.onclick = () => {
@@ -546,6 +593,8 @@ async function renderLinen() {
     if (s.returns.length) tot.unexplained += Math.max(0, lnSum(t.unexplained));
   }
   const out = list.filter((s) => !s.returns.length).length;
+  const isToday = linen.date === linen.cfg.today;
+  const outRows = stillOutRows([...(isToday ? (await olderOpen()) : []), ...list].filter((s) => !linen.building || s.building === linen.building), linen.cfg.today);
   const lateN = list.filter((s) => lnTotals(s).lateSlips).length;
   const slipOff = list.filter((s) => { const t = lnTotals(s); return Object.keys(t.slipDiff).length || Object.keys(t.backDiff).length || t.noSlip; }).length;
   app.innerHTML = `${head}
@@ -561,7 +610,7 @@ async function renderLinen() {
     </div>
     ${lateN ? `<p class="warnline red" style="margin:4px 0 8px">${lateN} housekeeper${lateN === 1 ? "'s checkout slip was" : "s' checkout slips were"} late (after ${esc((linen.cfg.slipTimes || {}).checkoutBy || "11:30")}).</p>` : ""}
     ${slipOff ? `<p class="warnline amber" style="margin:4px 0 8px">${slipOff} sheet${slipOff === 1 ? "" : "s"} where the count is not the same as her slip (issued or returned), or there was no slip. Open ${slipOff === 1 ? "it" : "them"} to check.</p>` : ""}
-    ${out ? `<p class="muted" style="margin:4px">${out} housekeeper${out === 1 ? " has" : "s have"} not returned linen yet.</p>` : ""}
+    ${stillOutPanel(outRows)}
     ${waitingSlips(linen.sheets.list)}
     <button class="btn gold block" id="lnIssue" style="margin:8px 0 14px">+ Issue linen from a paper slip</button>
     ${list.length ? list.map((s) => `<div class="card lncard" data-ln="${s.id}">
@@ -574,6 +623,7 @@ async function renderLinen() {
   $("#lnB").onchange = (e) => { linen.building = e.target.value; renderLinen(); };
   $("#lnIssue").onclick = () => lnIssueForm();
   wireWaiting($("#app"), linen.sheets.list);
+  wireStillOut($("#app"), outRows);
   clearInterval(linen.timer);
   if (linen.date === linen.cfg.today) linen.timer = setInterval(() => { // new slips from phones appear by themselves
     if (state.tab === "day" && $("#sheet").classList.contains("hidden") && state.user) { linen.sheets = null; renderLinen(); }
@@ -703,6 +753,7 @@ function wireIssueFields(s, p, who) {
 }
 
 const lnSaved = (sheet) => {
+  linen.older = null; // an older sheet may have changed
   const i = linen.sheets.list.findIndex((s) => s.id === sheet.id);
   if (i >= 0) linen.sheets.list[i] = sheet; else linen.sheets.list.push(sheet);
 };
