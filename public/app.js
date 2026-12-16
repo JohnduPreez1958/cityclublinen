@@ -1122,7 +1122,10 @@ async function renderFloor() {
   try {
     await prodCfg();
     const r = await api("prod/loads?running=1");
-    prod.running = r.loads; prod.cfg.now = r.now; prod.lastEnd = r.lastEnd || {}; prod.status = r.status || {};
+    const t = Date.now(), dryDone = (l) => l.kind === "dry" && l.minutes && t >= l.startedAt + l.minutes * 6e4;
+    prod.running = r.loads.filter((l) => !dryDone(l)); prod.cfg.now = r.now; prod.status = r.status || {}; prod.recentWash = r.recentWash || [];
+    prod.lastEnd = { ...(r.lastEnd || {}) };
+    for (const l of r.loads.filter(dryDone)) prod.lastEnd[l.machine] = Math.max(prod.lastEnd[l.machine] || 0, l.startedAt + l.minutes * 6e4);
   } catch (e) { app.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   if (state.tab !== "floor") return;
   const now = Date.now(), slack = prod.cfg.slack || 10, start = shiftStart(prod.cfg.now);
@@ -1165,7 +1168,7 @@ async function renderFloor() {
     return `<div class="card mcard ${late ? "late" : "busy"}"><div class="mhead"><div><b>${esc(m.id)}</b> · ${esc(m.name)}
         <div class="small-note">${esc(itemsText(l.items))}${l.finishing ? " · finishing" : ""}</div>
         <div class="muted small-note">Started ${hm(l.startedAt)} by ${esc(l.startedBy)}${!due ? "" : late ? ` · <b class="neg">Ready at ${hm(due)} — waiting to be emptied ${fmtMin(Math.round((now - due) / 6e4))}</b>` : ` · ready about ${hm(due)}`}</div></div>
-      <button class="btn green small" data-finish="${l.key}">Finish</button></div>
+      ${due && now >= due ? `<div class="col"><button class="btn gold small" data-start="${m.id}">Load again</button><button class="linkbtn" data-finish="${l.key}">Emptied only</button></div>` : ""}</div>
       <div class="pbar"><span style="width:${pct}%"></span></div></div>`;
   };
   const groups = ["wash", "line", "dry", "iron"].map((k) => [k, prod.cfg.machines.filter((m) => m.kind === k)]).filter(([, ms]) => ms.length);
@@ -1198,6 +1201,7 @@ function loadForm(m) {
   const items = m.kind === "line" || (iron && !Object.keys(m.cap).length) ? prod.cfg.items : prod.cfg.items.filter((i) => m.cap[i.id]);
   openSheet(`<h2>${m.kind === "line" ? "Hang a batch" : iron ? `Start ironing · ${esc(m.name)}` : `Start load · ${esc(m.id)}`}</h2>
     <p class="muted">${esc(m.name)}${m.kind === "line" ? ` · about ${Math.round(m.minutes / 6) / 10} h, then ${m.finishMinutes || prod.cfg.machines.find((x) => x.kind === "dry")?.finishMinutes || 20} min in a dryer` : iron ? "" : ` · ${m.minutes} min`}</p>
+    ${m.kind === "dry" || m.kind === "line" ? fromField(m) : ""}
     ${photoField("ld", "1. Photo of the load", "Take photo of load")}
     <label class="f">2. What is in it</label>
     <div class="qgrid">${items.map((i) => `<label class="qrow"><span>${esc(i.name)}${m.cap[i.id] ? `<br><small class="muted">${iron ? `${m.cap[i.id]} per hour` : `full load ${m.cap[i.id]}`}</small>` : ""}</span>
@@ -1222,15 +1226,43 @@ function loadForm(m) {
     };
     s.querySelectorAll(".qgrid input").forEach((x) => (x.oninput = upd));
     const photo = wirePhoto(s, "ld");
+    // picking a washer fills in what was in it; picking a batch from the lines ticks "finishing"
+    const pickFrom = () => {
+      const r = s.querySelector("[name=ldFrom]:checked"), src = r && [...prod.running, ...(prod.recentWash || [])].find((l) => l.key === r.value);
+      if (!src) return;
+      // fill in what was in the washer — at most one full load of this machine (a big wash may need two dryers)
+      for (const i of items) { const x = s.querySelector("#ld_" + i.id); if (x && !x.dataset.typed) { const q = src.items[i.id] || 0; x.value = (m.cap[i.id] ? Math.min(q, m.cap[i.id]) : q) || ""; } }
+      if (s.querySelector("#ldFin")) s.querySelector("#ldFin").checked = src.kind === "line";
+      upd();
+    };
+    s.querySelectorAll(".qgrid input").forEach((x) => x.addEventListener("input", () => (x.dataset.typed = 1)));
+    s.querySelectorAll("[name=ldFrom]").forEach((x) => (x.onchange = pickFrom));
+    pickFrom();
     s.querySelector("#ldSave").onclick = async () => {
       const btn = s.querySelector("#ldSave"); btn.disabled = true;
       try {
-        await api("prod/loads", { method: "POST", body: { machine: m.id, items: read(), photo: photo().slipPhoto, note: s.querySelector("#ldNote").value, finishing: !!(s.querySelector("#ldFin") || {}).checked } });
+        const fr = s.querySelector("[name=ldFrom]:checked");
+        await api("prod/loads", { method: "POST", body: { machine: m.id, from: fr && fr.value !== "none" ? fr.value : undefined, items: read(), photo: photo().slipPhoto, note: s.querySelector("#ldNote").value, finishing: !!(s.querySelector("#ldFin") || {}).checked } });
         toast(m.kind === "line" ? "Batch hung" : iron ? "Ironing started" : `${m.id} started`); $("#sheet").classList.add("hidden"); renderFloor();
       } catch (e) { s.querySelector("#ldErr").textContent = e.message; btn.disabled = false; }
     };
   });
   const no = document.querySelector("#ldNo"); if (no) no.closest("label").classList.add("hidden"); // a load always needs a photo
+}
+
+// which washer (or batch on the lines) a dryer load / line batch comes from — the oldest finished one is chosen
+function fromField(m) {
+  const now = Date.now();
+  const cands = prod.running.filter((l) => (l.kind === "wash" && l.minutes && now >= l.startedAt + l.minutes * 6e4) || (m.kind === "dry" && l.kind === "line"))
+    .sort((a, b) => (a.kind === "line") - (b.kind === "line") || (a.startedAt + (a.minutes || 0) * 6e4) - (b.startedAt + (b.minutes || 0) * 6e4));
+  if (m.kind === "dry") cands.push(...(prod.recentWash || []).sort((a, b) => b.endedAt - a.endedAt));
+  const lbl = (l) => l.kind === "line" ? `From the lines · ${esc(itemsText(l.items))} · hung ${hm(l.startedAt)}`
+    : l.endedAt ? `${esc(l.machine)} · rest of the load (emptied ${hm(l.endedAt)}) · ${esc(itemsText(l.items))}`
+    : `${esc(l.machine)} · ${esc(itemsText(l.items))} · finished ${hm(l.startedAt + l.minutes * 6e4)}`;
+  return `<label class="f">Where does it come from?</label>
+    <div class="fromlist">${cands.map((l, i) => `<label class="fromopt"><input type="radio" name="ldFrom" value="${esc(l.key)}" ${i === 0 ? "checked" : ""}> ${lbl(l)}</label>`).join("")}
+      <label class="fromopt"><input type="radio" name="ldFrom" value="none" ${cands.length ? "" : "checked"}> Not from a washer${m.kind === "dry" ? " or the lines" : ""}</label></div>
+    <p class="muted small-note">The washer you choose is counted as emptied now. If a wash does not fit in one dryer, load the rest in another dryer and choose "rest of the load".</p>`;
 }
 
 function finishForm(l) {
@@ -1291,7 +1323,7 @@ async function renderShift() {
     let cur = s0, idle = 0, wait = 0;
     for (const l of [...ls].sort((a, b) => a.startedAt - b.startedAt)) {
       idle += Math.max(0, (l.startedAt - cur) / 6e4 - slack);
-      const due = l.startedAt + (l.minutes || m.minutes) * 6e4, end = l.endedAt || now;
+      const due = l.startedAt + (l.minutes || m.minutes) * 6e4, end = l.endedAt || (l.kind === "dry" ? Math.min(now, due) : now); // a dryer is done at the end of its cycle
       wait += Math.max(0, (end - due) / 6e4 - slack);
       cur = Math.max(cur, end);
     }

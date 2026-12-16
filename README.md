@@ -58,7 +58,11 @@ After their first login, everyone chooses their own PIN. After changing `STAFF_P
 
 - **Machines** shows every washer, dryer and the drying lines: free, running (with when it should be ready), or overdue (red).
 - To start a load: tap the machine → photo of the load → how many of each item. The app shows how full the load is against the full-load sizes; more than a full load needs a note. Dryers have a tick box for "finishing" towels and covers that came off the lines.
-- Tap **Finish** (or **Take down** on the lines) when it comes out; a photo and a note (stains, damage) are optional.
+- **Only loading is tapped.** Emptying is worked out by the app:
+  - Loading a **dryer** (or hanging a batch on the lines) asks **where it comes from**: the washer that finished longest ago is already chosen, and its contents are filled in (at most one full dryer load). That washer counts as **emptied at that moment** — so "waiting to be emptied" shows how long wet linen sat in the washer.
+  - A wash that does not fit in one dryer: load the rest in another dryer and choose "*rest of the load*" (offered for 30 minutes).
+  - A **dryer is done when its cycle ends** — no tap needed. Loading a washer or dryer again also closes its last load. A washer can't be loaded again before its cycle is over.
+  - "Emptied only" on a finished washer is there for the odd time linen goes somewhere else (e.g. back to soak).
 - **Shift report**: per shift (Morning 07–15, Afternoon 15–23, Night 23–07): wash loads, pieces washed/dried/hung, per machine loads vs possible in 8 hours, how full the loads were and hours busy, per person, and every load with its photos. A manager can cancel a wrong load with a reason (it stays listed).
 - **Drying lines**: each batch shows when it has hung long enough (3 hours by default), then goes to a dryer to finish (tick "finishing", 20 minutes).
 - **Ironing**: roller ironer (20 covers, 25 sheets or 60 pillowcases an hour) and hand irons as backup. Start a batch, tap Finished; the shift report shows pieces per hour and pace against the normal rate.
