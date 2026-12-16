@@ -1113,16 +1113,25 @@ async function prodCfg() {
   return prod.cfg;
 }
 
+// when the current (or a given) shift began: Morning 07:00, Afternoon 15:00, Night 23:00 (Cape Town time)
+const shiftStart = (n) => Date.parse(`${n.date}T${({ A: "07", B: "15", C: "23" })[n.shift]}:00:00+02:00`);
+const fmtMin = (m) => (m >= 60 ? `${Math.floor(m / 60)} h ${m % 60 ? (m % 60) + " min" : ""}`.trim() : `${m} min`);
 async function renderFloor() {
   const app = $("#app");
   clearInterval(prod.timer);
   try {
     await prodCfg();
     const r = await api("prod/loads?running=1");
-    prod.running = r.loads; prod.cfg.now = r.now;
+    prod.running = r.loads; prod.cfg.now = r.now; prod.lastEnd = r.lastEnd || {}; prod.status = r.status || {};
   } catch (e) { app.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   if (state.tab !== "floor") return;
-  const now = Date.now();
+  const now = Date.now(), slack = prod.cfg.slack || 10, start = shiftStart(prod.cfg.now);
+  // how long a free washer/dryer has stood empty this shift (since it was last emptied, or since the shift began)
+  const standing = (m) => {
+    if (m.kind !== "wash") return 0; // dryers wait for the washers — see washWaiting below
+    if (prod.status[m.id] || prod.running.some((l) => l.machine === m.id)) return 0;
+    return Math.max(0, Math.round((now - Math.max(prod.lastEnd[m.id] || 0, start)) / 6e4));
+  };
   const card = (m) => {
     if (m.multi || m.kind === "line") {
       const line = m.kind === "line";
@@ -1137,25 +1146,49 @@ async function renderFloor() {
         }).join("")}</div>`;
     }
     const l = prod.running.find((x) => x.machine === m.id);
-    if (!l) return `<div class="card mcard free"><div class="mhead"><div><b>${esc(m.id)}</b> · ${esc(m.name)}<div class="muted small-note">Free · ${m.kind === "iron" ? Object.entries(m.cap).map(([k, v]) => `${v} ${pItem(k).toLowerCase()}`).join(" / ") + " per hour" : `${m.minutes} min cycle`}</div></div>
-      <button class="btn gold small" data-start="${m.id}">Start load</button></div></div>`;
+    const down = prod.status[m.id];
+    if (down) return `<div class="card mcard down"><div class="mhead"><div><b>${esc(m.id)}</b> · ${esc(m.name)}
+        <div class="small-note"><b>Out of order</b> — ${esc(down.note)}</div><div class="muted small-note">Marked by ${esc(down.by)}, ${new Date(down.at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Africa/Johannesburg" })}</div></div>
+      <button class="btn light small" data-up="${m.id}">Back in use</button></div></div>`;
+    if (!l) {
+      const st = standing(m);
+      let lvl = st > slack * 3 ? "idle2" : st > slack ? "idle1" : "";
+      if (m.kind === "dry" && washWaiting.length) lvl = "idle1";
+      return `<div class="card mcard free ${lvl}"><div class="mhead"><div><b>${esc(m.id)}</b> · ${esc(m.name)}<div class="muted small-note">Free · ${m.kind === "iron" ? Object.entries(m.cap).map(([k, v]) => `${v} ${pItem(k).toLowerCase()}`).join(" / ") + " per hour" : `${m.minutes} min cycle`}</div>
+        ${m.kind === "dry" && washWaiting.length ? `<div class="small-note idlemsg">Free while ${esc(washWaiting.map((x) => x.machine).join(", "))} ${washWaiting.length === 1 ? "has" : "have"} washing waiting — move it here</div>`
+          : lvl ? `<div class="small-note idlemsg">Standing empty ${fmtMin(st)} — load it</div>` : ""}</div>
+      <div class="col"><button class="btn gold small" data-start="${m.id}">Start load</button>${m.kind === "wash" || m.kind === "dry" ? `<button class="linkbtn" data-down="${m.id}">Out of order?</button>` : ""}</div></div></div>`;
+    }
     const mins = l.minutes || m.minutes || 0;
-    const due = mins ? l.startedAt + mins * 6e4 : null, late = due && now > due + 10 * 6e4;
+    const due = mins ? l.startedAt + mins * 6e4 : null, late = due && now > due + slack * 6e4;
     const pct = mins ? Math.min(100, Math.round(((now - l.startedAt) / (mins * 6e4)) * 100)) : 0;
     return `<div class="card mcard ${late ? "late" : "busy"}"><div class="mhead"><div><b>${esc(m.id)}</b> · ${esc(m.name)}
         <div class="small-note">${esc(itemsText(l.items))}${l.finishing ? " · finishing" : ""}</div>
-        <div class="muted small-note">Started ${hm(l.startedAt)} by ${esc(l.startedBy)}${!due ? "" : late ? ` · <b class="neg">Should have finished at ${hm(due)}</b>` : ` · ready about ${hm(due)}`}</div></div>
+        <div class="muted small-note">Started ${hm(l.startedAt)} by ${esc(l.startedBy)}${!due ? "" : late ? ` · <b class="neg">Ready at ${hm(due)} — waiting to be emptied ${fmtMin(Math.round((now - due) / 6e4))}</b>` : ` · ready about ${hm(due)}`}</div></div>
       <button class="btn green small" data-finish="${l.key}">Finish</button></div>
       <div class="pbar"><span style="width:${pct}%"></span></div></div>`;
   };
   const groups = ["wash", "line", "dry", "iron"].map((k) => [k, prod.cfg.machines.filter((m) => m.kind === k)]).filter(([, ms]) => ms.length);
-  const late = prod.running.filter((l) => { const m = pMachine(l.machine); return m && m.kind !== "line" && l.minutes && now > l.startedAt + (l.minutes + 10) * 6e4; }).length;
+  const late = prod.running.filter((l) => { const m = pMachine(l.machine); return m && m.kind !== "line" && m.kind !== "iron" && l.minutes && now > l.startedAt + (l.minutes + slack) * 6e4; }).length;
+  const idle = prod.cfg.machines.filter((m) => standing(m) > slack);
+  // wet linen waiting: a wash finished (past its time + allowed minutes) while a dryer stands free
+  const washWaiting = prod.running.filter((l) => l.kind === "wash" && l.minutes && now > l.startedAt + (l.minutes + slack) * 6e4);
+  const freeDryers = prod.cfg.machines.filter((m) => m.kind === "dry" && !prod.status[m.id] && !prod.running.some((l) => l.machine === m.id));
+  const lostNow = idle.reduce((a, m) => a + standing(m) - slack, 0);
   const dryLines = prod.running.filter((l) => l.kind === "line" && l.minutes && now >= l.startedAt + l.minutes * 6e4).length;
   app.innerHTML = `<p class="muted center" style="margin:4px 0 10px">${esc(SHIFT_NAME[prod.cfg.now.shift])} shift · ${esc(prod.cfg.now.date)}</p>
-    ${late ? `<p class="warnline amber">${late} machine${late === 1 ? " has" : "s have"} finished but the load has not been taken out. Tap <b>Finish</b> when you empty it.</p>` : ""}
+    ${idle.length || late ? `<p class="warnline red"><b>Machines standing:</b> ${[idle.length ? `${idle.length} washer${idle.length === 1 ? "" : "s"} empty (${esc(idle.map((m) => m.id).join(", "))})` : "", late ? `${late} finished but not emptied` : ""].filter(Boolean).join(" · ")}. Each one has ${slack} minutes to be emptied and loaded again.${lostNow ? ` Washer time lost right now: ${fmtMin(lostNow)}.` : ""}</p>` : ""}
+    ${washWaiting.length && freeDryers.length ? `<p class="warnline red"><b>Wet linen waiting:</b> ${esc(washWaiting.map((x) => x.machine).join(", "))} finished while ${freeDryers.length} dryer${freeDryers.length === 1 ? " is" : "s are"} free — move it to a dryer.</p>` : ""}
     ${dryLines ? `<p class="warnline green">${dryLines} batch${dryLines === 1 ? " has" : "es have"} been on the line long enough — take ${dryLines === 1 ? "it" : "them"} down and finish in a dryer.</p>` : ""}
     ${groups.map(([k, ms]) => `<h3>${KIND_LABEL[k]}</h3>${ms.map(card).join("")}`).join("")}`;
   app.querySelectorAll("[data-start]").forEach((b) => (b.onclick = () => loadForm(pMachine(b.dataset.start))));
+  const setStatus = async (id, body) => { try { await api(`prod/machines/${id}/status`, { method: "POST", body }); $("#sheet").classList.add("hidden"); renderFloor(); } catch (e) { toast(e.message); } };
+  app.querySelectorAll("[data-up]").forEach((b) => (b.onclick = () => setStatus(b.dataset.up, { down: false })));
+  app.querySelectorAll("[data-down]").forEach((b) => (b.onclick = () => openSheet(`<h2>${esc(b.dataset.down)} out of order</h2>
+    <p class="muted">It will not be counted as standing empty until it is marked back in use.</p>
+    <label class="f" for="dnN">What is wrong with it?</label><input id="dnN" class="t" maxlength="200">
+    <div class="row" style="margin-top:10px"><button class="btn light" data-close>Back</button><button class="btn gold" id="dnOk">Mark out of order</button></div>`,
+    (sh) => (sh.querySelector("#dnOk").onclick = () => setStatus(b.dataset.down, { down: true, note: sh.querySelector("#dnN").value })))));
   app.querySelectorAll("[data-finish]").forEach((b) => (b.onclick = () => finishForm(prod.running.find((l) => l.key === b.dataset.finish))));
   prod.timer = setInterval(() => { if (state.tab === "floor" && $("#sheet").classList.contains("hidden")) renderFloor(); }, 60000);
 }
@@ -1232,6 +1265,7 @@ async function renderShift() {
     if (state.tab !== "shift") return;
   }
   const mgr = state.user.role === "manager", now = Date.now();
+  if (!prod.status) { try { prod.status = (await api("prod/loads?running=1")).status || {}; } catch { prod.status = {}; } }
   const live = prod.date === prod.cfg.now.date && prod.shift === prod.cfg.now.shift; // shift still going: don't flag low use yet
   const all = prod.report.loads.filter((l) => l.shift === prod.shift);
   const loads = all.filter((l) => !l.void);
@@ -1251,12 +1285,40 @@ async function renderShift() {
     const possible = Math.floor(480 / m.minutes);
     const fills = ls.filter((l) => l.fill !== null);
     const fill = fills.length ? Math.round((fills.reduce((a, l) => a + l.fill, 0) / fills.length) * 100) : null;
-    return { m, n: ls.length, possible, pieces: sum(ls), busyH: busy / 60, busyPct: Math.round((busy / 480) * 100), fill };
+    // standing empty: gaps between loads (and before the first / after the last) beyond the minutes allowed to reload
+    // waiting to be emptied: time a finished load stayed in the machine beyond the minutes allowed
+    const slack = prod.cfg.slack || 10, s0 = shiftStart({ date: prod.date, shift: prod.shift }), s1 = Math.min(now, s0 + 8 * 36e5);
+    let cur = s0, idle = 0, wait = 0;
+    for (const l of [...ls].sort((a, b) => a.startedAt - b.startedAt)) {
+      idle += Math.max(0, (l.startedAt - cur) / 6e4 - slack);
+      const due = l.startedAt + (l.minutes || m.minutes) * 6e4, end = l.endedAt || now;
+      wait += Math.max(0, (end - due) / 6e4 - slack);
+      cur = Math.max(cur, end);
+    }
+    if (s1 > cur) idle += Math.max(0, (s1 - cur) / 6e4 - slack);
+    if (m.kind !== "wash" || (live && prod.status && prod.status[m.id])) idle = 0; // dryers wait for the washers; a broken machine is not standing
+    return { m, n: ls.length, possible, pieces: sum(ls), busyH: busy / 60, busyPct: Math.round((busy / 480) * 100), fill, idle: Math.round(idle), wait: Math.round(wait) };
   });
   const byItem = {};
   for (const l of wash) for (const [k, v] of Object.entries(l.items)) byItem[k] = (byItem[k] || 0) + v;
+  // per person: loads put in, loads taken out, pieces, and the times she recorded something —
+  // the longest stretch with nothing recorded shows who was not keeping the machines going
   const people = {};
-  for (const l of loads) { const p = (people[l.startedBy] = people[l.startedBy] || { loads: 0, pieces: 0 }); p.loads++; p.pieces += pieces(l); }
+  const P = (n) => (people[n] = people[n] || { loads: 0, emptied: 0, pieces: 0, washed: 0, dried: 0, times: [] });
+  const s0 = shiftStart({ date: prod.date, shift: prod.shift }), s1 = Math.min(now, s0 + 8 * 36e5);
+  for (const l of loads) {
+    const p = P(l.startedBy); p.loads++; p.pieces += pieces(l); p.times.push(l.startedAt);
+    if (l.kind === "wash") p.washed += pieces(l); if (l.kind === "dry") p.dried += pieces(l);
+    if (l.endedAt && l.endedBy && l.endedAt <= s0 + 8 * 36e5) { const q = P(l.endedBy); q.emptied++; q.times.push(l.endedAt); }
+  }
+  for (const p of Object.values(people)) {
+    const t = p.times.filter((x) => x >= s0 && x <= s1).sort((a, b) => a - b);
+    p.first = t[0]; p.last = t[t.length - 1];
+    let gap = 0;
+    for (let i = 1; i < t.length; i++) gap = Math.max(gap, t[i] - t[i - 1]);
+    if (live && p.last) gap = Math.max(gap, now - p.last); // still on shift: time since she last recorded anything
+    p.gap = Math.round(gap / 6e4); p.sinceLast = live && p.last ? Math.round((now - p.last) / 6e4) : null;
+  }
   const thumb = (k) => (k ? `<img class="lthumb" data-ph="${esc(k)}" src="${photoUrl(k)}" alt="">` : "");
   app.innerHTML = `<div class="filters">
       <input type="date" id="shDate" class="t" value="${esc(prod.date)}" style="max-width:170px">
@@ -1269,20 +1331,26 @@ async function renderShift() {
       <div class="tile"><b>${sum(ironed)}</b><span>Pieces ironed</span></div></div>
     ${Object.keys(byItem).length ? `<p class="muted" style="margin:4px">Washed: ${esc(Object.entries(byItem).map(([k, v]) => `${v} ${pItem(k).toLowerCase()}`).join(" · "))}</p>` : ""}
     <h3>Machines this shift (8 hours)</h3>
-    <div class="tablewrap"><table class="lntable"><thead><tr><th>Machine</th><th>Loads</th><th>Possible</th><th>Pieces</th><th>Avg full</th><th>Busy</th></tr></thead>
+    ${(() => { const lost = rows.reduce((a, r) => a + r.idle + r.wait, 0); return lost ? `<p class="warnline ${lost > 120 ? "red" : "amber"}"><b>Machine time lost this shift: ${fmtMin(lost)}</b> — standing empty ${fmtMin(rows.reduce((a, r) => a + r.idle, 0))}, finished loads waiting to be emptied ${fmtMin(rows.reduce((a, r) => a + r.wait, 0))}.</p>` : ""; })()}
+    <div class="tablewrap"><table class="lntable"><thead><tr><th>Machine</th><th>Loads</th><th>Possible</th><th>Pieces</th><th>Avg full</th><th>Busy</th><th>Standing empty</th><th>Waiting to be emptied</th></tr></thead>
       <tbody>${rows.map((r) => `<tr><td>${esc(r.m.id)} <small class="muted">${esc(r.m.name)}</small></td><td>${r.n}</td><td>${r.possible}</td><td>${r.pieces}</td>
         <td class="${r.fill !== null && r.fill < 70 ? "slipoff" : ""}">${r.fill === null ? "–" : r.fill + "%"}</td>
-        <td class="${!live && r.busyPct < 50 ? "slipoff" : ""}">${r.busyH.toFixed(1)} h · ${r.busyPct}%</td></tr>`).join("")}</tbody></table></div>
+        <td class="${!live && r.busyPct < 50 ? "slipoff" : ""}">${r.busyH.toFixed(1)} h · ${r.busyPct}%</td>
+        <td class="${r.idle > 60 ? "neg" : r.idle > 0 ? "slipoff" : ""}">${live && prod.status && prod.status[r.m.id] ? `<small>Out of order</small>` : r.m.kind !== "wash" ? `<small class="muted">n/a</small>` : r.idle ? fmtMin(r.idle) : "–"}</td>
+        <td class="${r.wait > 30 ? "neg" : r.wait > 0 ? "slipoff" : ""}">${r.wait ? fmtMin(r.wait) : "–"}</td></tr>`).join("")}</tbody></table></div>
     ${live ? `<p class="muted small-note">This shift is still running — the figures grow as loads are recorded.</p>` : ""}
-    <p class="muted small-note">Possible = how many full cycles fit in 8 hours. Avg full = how full the loads were, against the full-load sizes in Settings (orange under 70%).</p>
+    <p class="muted small-note">Possible = how many full cycles fit in 8 hours. Avg full = how full the loads were, against the full-load sizes in Settings (orange under 70%). Standing empty (washers only — dryers wait for the washers) and waiting to be emptied count only the time beyond the ${prod.cfg.slack || 10} minutes allowed to empty and reload (Settings).</p>
     <h3>Ironing</h3>
     <div class="tablewrap"><table class="lntable"><thead><tr><th></th><th>Batches</th><th>Pieces</th><th>Hours</th><th>Per hour</th><th>Pace</th></tr></thead>
       <tbody>${ironRows.map((r) => `<tr><td>${esc(r.m.name)}</td><td>${r.n}</td><td>${r.pieces}</td><td>${r.hours.toFixed(1)}</td><td>${r.perHour}</td>
         <td class="${r.pace !== null && r.pace < 80 ? "slipoff" : ""}">${r.pace === null ? "–" : r.pace + "%"}</td></tr>`).join("")}</tbody></table></div>
     <p class="muted small-note">Pace = time it should take at the normal rate (e.g. 20 covers, 25 sheets or 60 pillowcases an hour) against the time it took. 100% = on target; orange under 80%.</p>
     <h3>By person</h3>
-    ${Object.keys(people).length ? `<div class="tablewrap"><table class="lntable"><thead><tr><th></th><th>Loads started</th><th>Pieces</th></tr></thead>
-      <tbody>${Object.entries(people).sort((a, b) => b[1].loads - a[1].loads).map(([k, p]) => `<tr><td>${esc(k)}</td><td>${p.loads}</td><td>${p.pieces}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">Nothing recorded this shift.</p>`}
+    ${Object.keys(people).length ? `<div class="tablewrap"><table class="lntable"><thead><tr><th></th><th>Loads in</th><th>Loads out</th><th>Pieces washed</th><th>Pieces dried</th><th>First – last</th><th>Longest with nothing recorded</th></tr></thead>
+      <tbody>${Object.entries(people).sort((a, b) => b[1].gap - a[1].gap).map(([k, p]) => `<tr class="${p.gap > 90 ? "rowbad" : p.gap > 60 ? "rowwarn" : ""}"><td>${esc(k)}</td><td>${p.loads}</td><td>${p.emptied}</td><td>${p.washed}</td><td>${p.dried}</td>
+        <td>${p.first ? `${hm(p.first)} – ${hm(p.last)}` : "–"}</td>
+        <td class="${p.gap > 90 ? "neg" : p.gap > 60 ? "slipoff" : ""}">${p.gap ? fmtMin(p.gap) : "–"}${p.sinceLast !== null && p.sinceLast > 60 ? ` <small>(nothing since ${hm(p.last)})</small>` : ""}</td></tr>`).join("")}</tbody></table></div>
+      <p class="muted small-note">Loads in / out = machines she loaded and emptied (washers, dryers, lines and ironing). Longest with nothing recorded: orange over 1 hour, red over 1½ hours. Someone on shift who recorded nothing at all does not appear here.</p>` : `<p class="muted">Nothing recorded this shift.</p>`}
     <h3>Every load</h3>
     ${all.length ? all.map((l) => `<div class="card lload ${l.void ? "void" : ""}"><div class="mhead"><div>
         <b>${esc(l.kind === "line" ? "Lines" : l.kind === "iron" ? (pMachine(l.machine)?.name || l.machine) : l.machine)}</b> · ${hm(l.startedAt)}–${l.endedAt ? hm(l.endedAt) : "running"} · ${esc(l.startedBy)}${l.finishing ? " · finishing" : ""}
@@ -1320,6 +1388,9 @@ async function renderMachineSetup(box) {
         <button class="btn light small" data-mx="${i}" title="Remove">✕</button></div>
         ${m.kind === "line" ? "" : `${m.kind === "iron" ? `<p class="muted small-note" style="margin:4px 0">Pieces per hour (leave empty if there is no normal rate)</p>` : ""}<div class="capgrid">${items.map((it) => `<label><span>${esc(it.name)}</span><input class="t" type="number" min="0" max="999" data-mc="${i}:${esc(it.id)}" value="${m.cap[it.id] || ""}" placeholder="–"></label>`).join("")}</div>`}</div>`).join("")}
       <button class="btn light small" id="mAdd">+ Add machine</button>
+      <label class="f" for="mSlack" style="margin-top:12px">Minutes allowed to empty and reload a washer or dryer</label>
+      <input id="mSlack" class="t" type="number" min="2" max="60" value="${prod.cfg.slack || 10}" style="max-width:100px">
+      <p class="muted small-note" style="margin:2px 0 0">After this, a machine standing empty (or a finished load not taken out) is shown amber, and red after three times as long.</p>
       <p class="f" style="margin-top:12px">Items washed</p>
       ${items.map((it, i) => `<div class="setrow"><input class="t" data-in="${i}" value="${esc(it.name)}" maxlength="40"><button class="btn light small" data-ix="${i}">✕</button></div>`).join("")}
       <button class="btn light small" id="iAdd">+ Add item</button>
@@ -1341,7 +1412,7 @@ async function renderMachineSetup(box) {
     box.querySelector("#iAdd").onclick = () => { sync(); items.push({ id: "", name: "" }); draw(); };
     box.querySelector("#mSave").onclick = async () => {
       sync();
-      try { prod.cfg = { ...(await api("prod/config", { method: "POST", body: { items, machines: ms } })) }; toast("Machines saved"); renderMachineSetup(box); }
+      try { prod.cfg = { ...(await api("prod/config", { method: "POST", body: { items, machines: ms, slack: +box.querySelector("#mSlack").value } })) }; toast("Machines saved"); renderMachineSetup(box); }
       catch (e) { box.querySelector("#mErr").textContent = e.message; }
     };
   };

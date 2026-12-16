@@ -463,3 +463,14 @@ td.neg, .neg { color: var(--red); }
 .outrow.lv3 { background: #fdecea; } .outrow.lv3 .outlbl { color: #b3261e; }
 .outrow.lv2 { background: #fff4e0; } .outrow.lv2 .outlbl { color: #8a5a00; }
 .outrow.lv1 .outlbl { color: var(--muted, #777); }
+
+/* machines standing */
+.mcard.idle1 { border-left: 4px solid #e0a100; background: #fff8e6; }
+.mcard.idle2 { border-left: 4px solid #c62828; background: #fdecea; }
+.mcard .idlemsg { font-weight: 700; color: #8a5a00; }
+.mcard.idle2 .idlemsg { color: #b3261e; }
+.mcard.down { opacity: .75; background: #eee; border-left: 4px solid #777; }
+.mcard .col { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.linkbtn { background: none; border: 0; color: var(--muted, #777); font-size: 12px; text-decoration: underline; cursor: pointer; padding: 0; }
+.lntable tr.rowwarn td { background: #fff8e6; }
+.lntable tr.rowbad td { background: #fdecea; }

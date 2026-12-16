@@ -62,6 +62,11 @@ After their first login, everyone chooses their own PIN. After changing `STAFF_P
 - **Shift report**: per shift (Morning 07–15, Afternoon 15–23, Night 23–07): wash loads, pieces washed/dried/hung, per machine loads vs possible in 8 hours, how full the loads were and hours busy, per person, and every load with its photos. A manager can cancel a wrong load with a reason (it stays listed).
 - **Drying lines**: each batch shows when it has hung long enough (3 hours by default), then goes to a dryer to finish (tick "finishing", 20 minutes).
 - **Ironing**: roller ironer (20 covers, 25 sheets or 60 pillowcases an hour) and hand irons as backup. Start a batch, tap Finished; the shift report shows pieces per hour and pace against the normal rate.
+- **Keeping the machines going** (to see the speed of washing and drying, and who is not working):
+  - Each washer and dryer gets **10 minutes** (Settings) to be emptied and loaded again. A **washer standing empty** longer than that turns amber, and red after three times as long; a **finished load not taken out** turns red. A red banner at the top of Machines says which machines are standing and how much washer time is being lost.
+  - **Wet linen waiting**: when a wash has finished and a dryer is free, the free dryers turn amber ("move it here"). Dryers are not flagged just for being empty, because they wait for the washers.
+  - A broken machine is marked **Out of order** (with what is wrong) and is then not counted as standing; tap **Back in use** when it is fixed.
+  - **Shift report**: machine time lost this shift; per machine *Standing empty* (washers) and *Waiting to be emptied*; and **By person**: loads put in and taken out, pieces washed and dried, first and last time she recorded something, and the **longest stretch with nothing recorded** (orange over 1 hour, red over 1½ hours; "nothing since …" while the shift is running).
 - Machines, cycle times, full-load sizes, time on the line, finishing time and ironing rates are set under **Settings → Laundry machines**.
 
 ## Rooms today (from Beds24)
