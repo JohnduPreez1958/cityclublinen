@@ -451,3 +451,5 @@ td.neg, .neg { color: var(--red); }
 .lntable.stocktbl th { white-space: normal; min-width: 52px; }
 .moreitem { display: flex; align-items: center; gap: 10px; justify-content: flex-start; margin: 6px 0; text-align: left; }
 .moreitem .ico { line-height: 0; }
+.shortbox { margin: 8px 0; }
+.why { color: #8a5a00; margin-top: 2px; }

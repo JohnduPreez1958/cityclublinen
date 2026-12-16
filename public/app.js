@@ -245,7 +245,7 @@ function lnStatus(s) {
 }
 
 // ---------- reconciliation: checkout linen back by 11:30, turndown linen (plus morning linen still out) by 15:30
-const lnTimes = () => ({ checkoutBy: "11:30", stayFrom: "15:30", turndownBy: "15:30", ...((linen.cfg && linen.cfg.slipTimes) || {}) });
+const lnTimes = () => ({ checkoutBy: "11:30", stayFrom: "15:30", turndownBy: "17:00", ...((linen.cfg && linen.cfg.slipTimes) || {}) });
 const nowCT = () => new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "Africa/Johannesburg" });
 // works on one sheet, or on several sheets of the same housekeeper added together
 function lnRecon(sheets) {
@@ -301,6 +301,30 @@ function reconBox(sheet) {
     ${r.td.outN || r.td.carryN ? line("Turndown", { ...r.td, outN: r.td.outN }, r.T.turndownBy, r.td.carryN ? ` + ${r.td.carryN} from the morning` : "") : ""}
     ${r.missingN ? `<div class="small-note muted">Reported missing (taken off the turndown figure): ${r.missingN}</div>` : ""}</div>`;
 }
+// less back than went out: warn while counting, and ask for the reason (required to save)
+function stillOutAfter(sheet, kind, back) {
+  const out = {}, add = (items, f) => { for (const [k, v] of Object.entries(items || {})) out[k] = (out[k] || 0) + v * f; };
+  for (const e of sheet.issues || []) if (kind === "stay" || e.slipKind === "checkout") add(e.items, 1);
+  for (const e of sheet.returns || []) if (kind === "stay" || e.returnKind === "checkout") { add(e.dirty, -1); add(e.clean, -1); }
+  add(back, -1);
+  if (kind === "stay") for (const m of sheet.missing || []) if (m.status !== "rejected" && m.reason !== "Damaged (returned)") add({ [m.type]: m.qty }, -1);
+  return Object.fromEntries(Object.entries(out).filter(([, v]) => v > 0));
+}
+const shortBox = (p) => `<div id="${p}Short" class="shortbox hidden"><p class="warnline red" id="${p}ShortMsg"></p>
+  <label class="f" for="${p}ShortR">Why has it not all come back?</label>
+  <select id="${p}ShortR" class="t"><option value="">Choose a reason…</option>${(linen.cfg.shortReasons || []).map((x) => `<option>${esc(x)}</option>`).join("")}</select>
+  <label class="f" for="${p}ShortN">Note (which apartment, who said so …)</label><input id="${p}ShortN" class="t" maxlength="200"></div>`;
+function wireShort(s, p, sheet, getKind, getBack) {
+  const box = s.querySelector("#" + p + "Short"), msg = s.querySelector("#" + p + "ShortMsg");
+  const update = () => {
+    const kind = getKind(), out = stillOutAfter(sheet, kind, getBack());
+    const n = lnSum(out);
+    box.classList.toggle("hidden", !n);
+    msg.innerHTML = n ? `<b>Less is coming back than went out.</b> After this ${kind === "checkout" ? "checkout" : ""} return she still has <b>${esc(typesText(out))}</b> out${kind === "checkout" ? " from her checkout slip" : ""}. Give the reason below.` : "";
+  };
+  return { update, read: () => ({ shortReason: s.querySelector("#" + p + "ShortR").value, shortNote: s.querySelector("#" + p + "ShortN").value }) };
+}
+
 // the receiver says which return it is (checkout or turndown) and when it came in
 function retKindField(p, kind, fixedHM) {
   const T = lnTimes(), now = nowCT();
@@ -322,12 +346,17 @@ function wireRetKind(s, p) {
     const msg = hm && hm > due ? `Received at ${hm} — ${k === "checkout" ? "checkout" : "turndown"} linen was due by ${due}. It will be marked late.` : "";
     note.textContent = msg; note.classList.toggle("hidden", !msg);
   };
-  box.querySelectorAll("[data-k]").forEach((b) => (b.onclick = () => { box.dataset.kind = b.dataset.k; box.querySelectorAll("[data-k]").forEach((x) => x.classList.toggle("on", x === b)); show(); }));
+  box.querySelectorAll("[data-k]").forEach((b) => (b.onclick = () => { box.dataset.kind = b.dataset.k; box.querySelectorAll("[data-k]").forEach((x) => x.classList.toggle("on", x === b)); show(); box.onkind && box.onkind(); }));
   if (at) at.oninput = show;
   show();
   return () => ({ returnKind: box.dataset.kind, ...(at ? { receivedHM: at.value } : {}) });
 }
 
+// the latest reason given for linen not coming back, for one kind of return
+const whyText = (list, kind) => {
+  const e = list.flatMap((sh) => sh.returns || []).filter((x) => x.returnKind === kind && x.shortReason).sort((a, b) => a.at - b.at).pop();
+  return e ? `<div class="why">Reason: <b>${esc(e.shortReason)}</b>${e.shortNote ? ` — ${esc(e.shortNote)}` : ""}</div>` : "";
+};
 async function renderRecon() {
   const app = $("#app");
   if (!linen.sheets || linen.sheets.date !== linen.date) {
@@ -347,11 +376,11 @@ async function renderRecon() {
   const coRows = (list) => list.filter((p) => p.r.co.outN).sort((a, b) => b.r.co.notBackN - a.r.co.notBackN).map((p) => `<tr data-hk="${p.list[0].id}">
       <td>${esc(p.name)}</td><td>${where(p)}</td><td>${p.r.co.outN}</td><td>${p.r.co.byDueN}</td>
       <td class="${p.r.co.notBackN ? (past(T.checkoutBy) ? "neg" : "") : "pos"}">${p.r.co.notBackN || "✓"}</td>
-      <td class="small-note">${esc(typesText(p.r.co.notBack))}${p.r.co.notBackN && p.r.co.stillN < p.r.co.notBackN ? ` <span class="muted">(now ${p.r.co.stillN} still out)</span>` : ""}</td></tr>`).join("");
+      <td class="small-note">${esc(typesText(p.r.co.notBack))}${p.r.co.notBackN && p.r.co.stillN < p.r.co.notBackN ? ` <span class="muted">(now ${p.r.co.stillN} still out)</span>` : ""}${whyText(p.list, "checkout")}</td></tr>`).join("");
   const tdRows = (list) => list.filter((p) => p.r.td.outN || p.r.td.carryN).sort((a, b) => b.r.td.notBackN - a.r.td.notBackN).map((p) => `<tr data-hk="${p.list[0].id}">
       <td>${esc(p.name)}</td><td>${where(p)}</td><td>${p.r.td.outN}</td><td>${p.r.td.carryN || ""}</td><td>${p.r.td.byDueN}</td><td>${p.r.missingN || ""}</td>
       <td class="${p.r.td.notBackN ? (past(T.turndownBy) ? "neg" : "") : "pos"}">${p.r.td.notBackN || "✓"}</td>
-      <td class="small-note">${esc(typesText(p.r.td.notBack))}</td></tr>`).join("");
+      <td class="small-note">${esc(typesText(p.r.td.notBack))}${whyText(p.list, "stay")}</td></tr>`).join("");
   const coHead = `<thead><tr><th>Housekeeper</th><th>Building</th><th>Out (checkout slips)</th><th>Back by ${T.checkoutBy}</th><th>Not back</th><th>Which</th></tr></thead>`;
   const tdHead = `<thead><tr><th>Housekeeper</th><th>Building</th><th>Out (stay-over slips)</th><th>From morning</th><th>Back by ${T.turndownBy}</th><th>Missing reported</th><th>Not back</th><th>Which</th></tr></thead>`;
   const tbl = (head, rows, empty) => rows ? `<div class="tablewrap"><table class="lntable recon">${head}<tbody>${rows}</tbody></table></div>` : `<p class="muted">${empty}</p>`;
@@ -753,6 +782,7 @@ function lnDetail(sheet) {
       <tfoot><tr><td>Total</td>${hasSlip ? `<td>${lnSum(t.requested)}</td>` : ""}<td>${lnSum(t.issued)}</td>${hasBack ? `<td>${lnSum(t.slipBack)}</td>` : ""}<td>${lnSum(t.dirty)}</td><td>${lnSum(t.clean)}</td><td>${lnSum(t.missing)}</td><td>${sheet.returns.length ? lnSum(t.unexplained) : "–"}</td></tr></tfoot></table></div>
     ${Object.keys(t.slipDiff).length ? `<p class="warnline amber">Handed over is not the same as her slip: ${Object.entries(t.slipDiff).map(([k, d]) => `${esc(lnName(k))} ${d > 0 ? "+" : ""}${d}`).join(", ")}. Check her slip (photo or phone)${sheet.issues.some((e) => e.note) ? ` · Note: ${sheet.issues.filter((e) => e.note).map((e) => esc(e.note)).join("; ")}` : ""}.</p>` : ""}
     ${Object.keys(t.backDiff).length ? `<p class="warnline amber">Counted back is not the same as her slip: ${Object.entries(t.backDiff).map(([k, d]) => `${esc(lnName(k))} ${d > 0 ? "+" : ""}${d}`).join(", ")} (− means fewer counted than she wrote). Check her return slip${sheet.returns.some((e) => e.note) ? ` · Note: ${sheet.returns.filter((e) => e.note).map((e) => esc(e.note)).join("; ")}` : ""}.</p>` : ""}
+    ${sheet.returns.filter((e) => e.shortReason).map((e) => `<p class="warnline amber"><b>${e.returnKind === "checkout" ? "Checkout" : "Turndown"} return ${esc(e.receivedHM || "")}:</b> ${esc(typesText(e.short || {}))} still out — <b>${esc(e.shortReason)}</b>${e.shortNote ? ` (${esc(e.shortNote)})` : ""} · ${esc(e.by)}</p>`).join("")}
     ${sheet.issues.filter((e) => e.late).map((e) => `<p class="warnline red">Checkout slip came in late, at ${esc(e.slipAt)} (due by ${esc((linen.cfg.slipTimes || {}).checkoutBy || "11:30")}).</p>`).join("")}
     ${t.noSlip ? `<p class="warnline amber">Linen was handed over or returned without a slip${t.noSlip > 1 ? ` (${t.noSlip} times)` : ""}.</p>` : ""}
     ${(sheet.requests || []).length ? `<div class="small-note" style="margin:6px 0">Sent from her phone: ${(sheet.requests || []).map((r) => `${kindName(r)} ${esc(r.atHM)}${r.late ? " (late)" : ""}${r.handledAt ? " ✓" : " — <b>waiting</b>"}`).join(" · ")}</div>` : ""}
@@ -824,7 +854,8 @@ function lnReturnForm(sheet, _x, act) {
         <input type="number" inputmode="numeric" min="0" max="999" class="t q" id="rd_${x.id}" placeholder="0">
         <input type="number" inputmode="numeric" min="0" max="999" class="t q" id="rc_${x.id}" placeholder="0"></div>`).join("")}</div>
     <p id="rtDiff" class="warnline amber hidden" style="margin-top:8px"></p>
-    <p class="muted small-note">Shortages on her slip: after saving, tap <b>Report missing</b> for each apartment she lists.</p>
+    ${shortBox("rt")}
+    <p class="muted small-note">Shortages on her slip: tap <b>Report missing</b> for each apartment she lists (before this return, so it is not counted as short).</p>
     <label class="f" for="qNote">Note (optional)</label><input id="qNote" class="t" maxlength="200">
     <p id="qErr" style="color:var(--red);min-height:1.2em"></p>
     <div class="row"><button class="btn light" id="qBack">Back</button><button class="btn green" id="qSave">Save return</button></div>`, (s) => {
@@ -847,11 +878,15 @@ function lnReturnForm(sheet, _x, act) {
       return `${sheet.hkName} · ${sheet.building} · ${k === "checkout" ? "Checkout return" : "Turndown return"} · ${stampTime()}`;
     });
     const readKind = wireRetKind(s, "rt");
+    const back = () => { const o = {}; for (const x of ids) o[x.id] = +(g("rd_" + x.id).value || 0) + +(g("rc_" + x.id).value || 0); return o; };
+    const sh = wireShort(s, "rt", sheet, () => readKind().returnKind, back);
+    s.querySelectorAll(".slipgrid input").forEach((x) => x.addEventListener("input", sh.update));
+    g("rtRk").onkind = sh.update; sh.update();
     g("qBack").onclick = () => lnDetail(sheet);
     g("qSave").onclick = () => {
       const ph = photo();
       act("return", { dirty: readGrid(s, "rd"), clean: readGrid(s, "rc"), slipBack: Object.fromEntries(ids.map((x) => [x.id, +(g("rtS_" + x.id).value || 0)])),
-        slipPhoto: ph.slipPhoto, noSlip: ph.noSlip, note: g("qNote").value, ...readKind() })
+        slipPhoto: ph.slipPhoto, noSlip: ph.noSlip, note: g("qNote").value, ...readKind(), ...sh.read() })
         .then(() => toast("Return saved")).catch((e) => (g("qErr").textContent = e.message));
     };
   });
@@ -969,7 +1004,7 @@ function renderLinenSetup(head) {
       <h3>Slip times</h3>
       <div class="card"><div class="setrow"><label class="small-note" style="flex:1">Checkout slip due by<input class="t" type="time" id="stCo" value="${esc((linen.cfg.slipTimes || {}).checkoutBy || "11:30")}"></label>
         <label class="small-note" style="flex:1">Stay-over linen from<input class="t" type="time" id="stSo" value="${esc((linen.cfg.slipTimes || {}).stayFrom || "15:30")}"></label>
-        <label class="small-note" style="flex:1">Turndown linen back by<input class="t" type="time" id="stTd" value="${esc((linen.cfg.slipTimes || {}).turndownBy || "15:30")}"></label></div>
+        <label class="small-note" style="flex:1">Turndown linen back by<input class="t" type="time" id="stTd" value="${esc((linen.cfg.slipTimes || {}).turndownBy || "17:00")}"></label></div>
         <p class="muted small-note" style="margin:6px 0 0">Checkout linen must be back by the checkout time; turndown linen, plus any checkout linen still out, by the turndown time.</p></div>
       <h3>Laundry machines</h3><div class="card" id="machineSetup"><p class="muted">Loading…</p></div>
       <h3>Staff logins</h3><div class="card" id="staffLogins"><p class="muted">Loading…</p></div>
@@ -1331,7 +1366,7 @@ function mySlipForm(kind, sheet) {
     ${ret ? `<label class="f">Which linen are you bringing back?</label>
       <div class="seg slipkind" id="myRk" data-kind="${nowT <= t.checkoutBy ? "checkout" : "stay"}">
         <button type="button" data-k="checkout" class="${nowT <= t.checkoutBy ? "on" : ""}">Checkout linen<small>due by ${esc(t.checkoutBy)}</small></button>
-        <button type="button" data-k="stay" class="${nowT <= t.checkoutBy ? "" : "on"}">Turndown linen<small>due by ${esc(t.turndownBy || "15:30")}</small></button></div>` : ""}
+        <button type="button" data-k="stay" class="${nowT <= t.checkoutBy ? "" : "on"}">Turndown linen<small>due by ${esc(t.turndownBy || "17:00")}</small></button></div>` : ""}
     <div class="slipgrid ${ret ? "mineret" : "minereq"}"><div class="sg-h"><span></span>${ret ? "<span>You had</span>" : ""}<span>${ret ? "Bringing back" : "How many"}</span></div>
       ${lnTypes().map((x) => `<div class="sg-r"><span>${esc(x.name)}</span>${ret ? `<span class="out">${out(x.id)}</span>` : ""}
         <input type="number" inputmode="numeric" min="0" max="999" class="t q" id="my_${x.id}" placeholder="0"></div>`).join("")}</div>
@@ -1424,6 +1459,7 @@ function countFromSlip(sheet, r) {
         <input type="number" inputmode="numeric" min="0" max="999" class="t q" id="cfc_${x.id}" placeholder="0"></div>`).join("")}</div>
     <p id="cfDiff" class="warnline amber hidden" style="margin-top:8px"></p>
     ${sheet.missing.filter((m) => m.fromSlip && m.status === "pending").length ? `<p class="muted small-note">She reported ${sheet.missing.filter((m) => m.fromSlip && m.status === "pending").length} shortage(s) — a manager checks them on her sheet.</p>` : ""}
+    ${shortBox("cf")}
     <label class="f" for="cfNote">Note (optional)</label><input id="cfNote" class="t" maxlength="200">
     <p id="cfErr" style="color:var(--red);min-height:1.2em"></p>
     <div class="row"><button class="btn light" data-close>Cancel</button><button class="btn green" id="cfSave">Save count</button></div>`, (s) => {
@@ -1437,7 +1473,10 @@ function countFromSlip(sheet, r) {
     };
     s.querySelectorAll(".slipgrid input").forEach((x) => (x.oninput = check));
     const readKind = wireRetKind(s, "cf");
-    s.querySelector("#cfSave").onclick = () => slipAct(sheet, "return", { requestId: r.id, returnKind: readKind().returnKind, dirty: Object.fromEntries(ids.map((k) => [k, g(k, "d")])), clean: Object.fromEntries(ids.map((k) => [k, g(k, "c")])), note: s.querySelector("#cfNote").value })
+    const sh = wireShort(s, "cf", sheet, () => readKind().returnKind, () => Object.fromEntries(ids.map((k) => [k, g(k, "d") + g(k, "c")])));
+    s.querySelectorAll(".slipgrid input").forEach((x) => x.addEventListener("input", sh.update));
+    s.querySelector("#cfRk").onkind = sh.update; sh.update();
+    s.querySelector("#cfSave").onclick = () => slipAct(sheet, "return", { requestId: r.id, returnKind: readKind().returnKind, ...sh.read(), dirty: Object.fromEntries(ids.map((k) => [k, g(k, "d")])), clean: Object.fromEntries(ids.map((k) => [k, g(k, "c")])), note: s.querySelector("#cfNote").value })
       .then(() => toast("Return counted")).catch((e) => (s.querySelector("#cfErr").textContent = e.message));
   });
 }
