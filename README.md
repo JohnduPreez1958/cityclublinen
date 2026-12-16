@@ -13,7 +13,7 @@ A separate app (not part of maintenance) that tracks the linen each housekeeper 
 
 Nothing is ever deleted. A mistake is fixed by a manager with **Correction** (e.g. −2 pillowcases) plus a reason, and every step is listed under **History**.
 
-## Reconciliation (checkouts by 11:30, turndowns by 15:30)
+## Reconciliation (checkouts by 11:30, turndowns by 17:00)
 
 - **Counting is compulsory.** When issuing, the photo of her slip is taken *and* the issuer types her own count of what she hands over (there is no "same as slip" button any more). When receiving, the photo of the return slip is taken *and* the receiver types her own count of dirty and clean linen.
 - **Her name is on every slip photo.** The app prints her name, building, which slip it is and the date and time along the bottom of the photo, so a photo seen on its own still shows who it belongs to. Choose the housekeeper before taking the photo (the app asks if you forget). Her name also shows on each slip thumbnail and in the photo view.
