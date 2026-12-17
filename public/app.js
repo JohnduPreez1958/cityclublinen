@@ -236,6 +236,7 @@ function lnStatus(s) {
   const rb = (past(rc.T.checkoutBy) && rc.co.notBackN ? `<span class="badge b-out">Checkout: ${rc.co.notBackN} not back by ${rc.T.checkoutBy}</span>` : "")
     + (past(rc.T.turndownBy) && rc.td.notBackN ? `<span class="badge b-out">Turndown: ${rc.td.notBackN} not back by ${rc.T.turndownBy}</span>` : "");
   const sb = rb + (wt ? `<span class="badge b-waiting">${wt} slip${wt === 1 ? "" : "s"} waiting</span>` : "") + slipBadge(t), pb = pend ? `<span class="badge b-waiting">${pend} to check</span>` : "";
+  if (s.cleared) return `<span class="badge b-waiting">Cleared at fresh start</span>${sb}`;
   if (s.approved) return `<span class="badge b-done">Approved ✓</span>${sb}`;
   if (!s.issues.length) return sb;
   if (!s.returns.length) return `<span class="badge b-in_progress">Out · ${lnSum(t.issued)} pieces</span>${sb}`;
@@ -842,7 +843,7 @@ function lnDetail(sheet) {
     ${sheet.missing.length ? `<h3>Missing / damaged by apartment</h3>${sheet.missing.map((m) => `<div class="mline">
         <span><b>${esc(m.room)}</b> · ${m.qty} × ${esc(lnName(m.type))} · ${esc(m.reason)}${m.note ? ` <span class="muted">(${esc(m.note)})</span>` : ""}</span>
         <span>${m.status === "pending" ? (mgr ? `<button class="btn small" data-ok="${m.id}">Accept</button> <button class="btn light small" data-no="${m.id}">Reject</button>` : `<span class="badge b-waiting">To check</span>`)
-          : `<span class="badge ${m.status === "accepted" ? "b-done" : "b-out"}">${m.status === "accepted" ? "Accepted" : "Rejected"}</span>`}</span></div>`).join("")}` : ""}
+          : `<span class="badge ${m.status === "accepted" ? "b-done" : m.status === "cleared" ? "b-waiting" : "b-out"}">${m.status === "accepted" ? "Accepted" : m.status === "cleared" ? "Cleared" : "Rejected"}</span>`}</span></div>`).join("")}` : ""}
     ${canEdit ? `<div class="row wrap" style="margin-top:12px">
       <button class="btn" id="ldMore">Add more linen</button>
       <button class="btn green" id="ldRet">Record return</button>
@@ -989,7 +990,9 @@ async function renderLinenMonth(head) {
   const groups = { building: {}, hk: {}, type: {} };
   const blank = () => ({ issued: 0, back: 0, missing: 0, unexplained: 0, cost: 0, sheets: 0, open: 0, slipOff: 0, late: 0 });
   let all = blank();
+  const clearedN = sheets.filter((s) => s.cleared).length;
   for (const s of sheets) {
+    if (s.cleared) continue; // cleared at a fresh start: not counted
     const t = lnTotals(s);
     const add = (g, key) => {
       const o = (g[key] = g[key] || blank());
@@ -1021,7 +1024,7 @@ async function renderLinenMonth(head) {
       <div class="tile ${all.unexplained ? "bad" : ""}"><b>${all.unexplained}</b><span>Unexplained</span></div>
       <div class="tile"><b>${rand(all.cost)}</b><span>Lost value</span></div>
     </div>
-    <p class="muted" style="margin:4px">${all.sheets} sheets · ${all.open} not yet approved · ${all.slipOff} where a count was not the same as her slip (issued or returned), or no slip · ${all.late} late checkout slip${all.late === 1 ? "" : "s"}. Lost value = unexplained + accepted missing × replacement cost (set in Settings).</p>
+    <p class="muted" style="margin:4px">${all.sheets} sheets · ${all.open} not yet approved · ${all.slipOff} where a count was not the same as her slip (issued or returned), or no slip · ${all.late} late checkout slip${all.late === 1 ? "" : "s"}. Lost value = unexplained + accepted missing × replacement cost (set in Settings).${clearedN ? ` ${clearedN} sheet${clearedN === 1 ? "" : "s"} cleared at a fresh start ${clearedN === 1 ? "is" : "are"} not counted.` : ""}</p>
     ${table("By building", groups.building, true)}${table("By housekeeper", groups.hk, true)}${table("By linen type", groups.type)}
     <button class="btn light" onclick="window.print()" style="margin-top:12px">Print / save as PDF</button>`;
   wireLinenHead();
@@ -1059,6 +1062,7 @@ function renderLinenSetup(head) {
         <p class="muted small-note" style="margin:6px 0 0">Checkout linen must be back by the checkout time; turndown linen, plus any checkout linen still out, by the turndown time.</p></div>
       <h3>Laundry machines</h3><div class="card" id="machineSetup"><p class="muted">Loading…</p></div>
       <h3>Staff logins</h3><div class="card" id="staffLogins"><p class="muted">Loading…</p></div>
+      <h3>Fresh start — clear all linen still out</h3><div class="card" id="freshStart"><p class="muted">Loading…</p></div>
       <p id="sErr" style="color:var(--red);min-height:1.2em"></p>
       <button class="btn gold block" id="sSave">Save settings</button>`;
     wireLinenHead();
@@ -1087,12 +1091,48 @@ function renderLinenSetup(head) {
     $("#hPrint").onclick = printPins;
     renderStaffLogins();
     renderMachineSetup($("#machineSetup"));
+    renderFreshStart($("#freshStart"));
     $("#sSave").onclick = async () => {
       sync();
       try {
         linen.cfg = await api("config", { method: "POST", body: { types, housekeepers: hks, slipTimes: { checkoutBy: $("#stCo").value, stayFrom: $("#stSo").value, turndownBy: $("#stTd").value } } });
         toast("Settings saved"); state.tab = "day"; render();
       } catch (e) { $("#sErr").textContent = e.message; }
+    };
+  };
+  draw();
+}
+
+// ---------- fresh start: clear every sheet not yet approved, up to a date, so linen still out and losses start at zero
+async function renderFreshStart(box) {
+  const t = linen.cfg.today, yest = new Date(Date.parse(t) - 864e5).toISOString().slice(0, 10);
+  let upTo = box.dataset.upto || yest;
+  const draw = async () => {
+    box.innerHTML = `<p class="muted">Checking…</p>`;
+    let r;
+    try { r = await api("freshstart?upTo=" + upTo); } catch (e) { box.innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
+    box.innerHTML = `<p class="small-note" style="margin-top:0">Use this once, to start counting again from zero. Every daily sheet that is not yet approved, up to the date below, is closed as <b>"Cleared at fresh start"</b>. It comes off "Linen still out", and its shortages no longer count in the Month report. Nothing is deleted — each sheet keeps its history.</p>
+      <div class="chips" style="margin:8px 0">
+        <button class="chip ${upTo === yest ? "on" : ""}" data-up="${yest}">Up to yesterday</button>
+        <button class="chip ${upTo === t ? "on" : ""}" data-up="${t}">Up to and including today</button></div>
+      ${r.sheets ? `<p><b>${r.sheets} sheet${r.sheets === 1 ? "" : "s"}</b> from ${r.housekeepers} housekeeper${r.housekeepers === 1 ? "" : "s"} will be cleared${lnSum(r.out) ? ` — linen still out: <b>${esc(typesText(r.out))}</b>` : ""}.</p>
+        ${upTo === t ? `<p class="warnline amber">Including today also clears linen housekeepers have out right now. Only do this at the end of the day.</p>` : ""}
+        <label class="small-note">Note (optional)<input class="t" id="fsNote" maxlength="200" placeholder="e.g. Start of new system — old shortages written off"></label>
+        <label class="small-note">Type <b>CLEAR</b> to confirm<input class="t" id="fsYes" autocomplete="off" style="max-width:160px"></label>
+        <button class="btn gold" id="fsGo" style="margin-top:8px">Clear ${r.sheets} sheet${r.sheets === 1 ? "" : "s"}</button>`
+      : `<p class="muted">Nothing to clear — every sheet up to ${esc(upTo)} is already approved ✓</p>`}
+      ${r.last ? `<p class="muted small-note">Last fresh start: ${new Date(r.last.at).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })} by ${esc(r.last.by)} (up to ${esc(r.last.upTo)}, ${r.last.sheets} sheets).</p>` : ""}`;
+    box.querySelectorAll("[data-up]").forEach((b) => (b.onclick = () => { upTo = box.dataset.upto = b.dataset.up; draw(); }));
+    if (box.querySelector("#fsGo")) box.querySelector("#fsGo").onclick = async () => {
+      const yes = box.querySelector("#fsYes").value.trim().toUpperCase();
+      if (yes !== "CLEAR") return toast("Type CLEAR to confirm");
+      box.querySelector("#fsGo").disabled = true;
+      try {
+        const x = await api("freshstart", { method: "POST", body: { upTo, confirm: "CLEAR", note: box.querySelector("#fsNote").value } });
+        linen.older = null; linen.report = null; linen.sheets = null;
+        toast(`${x.sheets} sheets cleared — starting from zero`);
+        draw();
+      } catch (e) { toast(e.message); box.querySelector("#fsGo").disabled = false; }
     };
   };
   draw();
@@ -1492,7 +1532,7 @@ async function renderMine() {
     <h3>Today</h3>
     ${todays.some((s) => s.requests.length) ? todays.flatMap((s) => s.requests.map((r) => reqCard(s, r))).reverse().join("") : `<div class="empty">No slips sent today.</div>`}
     ${shortages.length ? `<h3>Shortages you reported</h3>${shortages.map((m) => `<div class="mline"><span><b>${esc(m.room)}</b> · ${m.qty} × ${esc(lnName(m.type))} · ${esc(m.reason)}</span>
-      <span class="badge ${m.status === "accepted" ? "b-done" : m.status === "rejected" ? "b-out" : "b-waiting"}">${m.status === "pending" ? "Manager to check" : m.status === "accepted" ? "Accepted" : "Rejected"}</span></div>`).join("")}` : ""}
+      <span class="badge ${m.status === "accepted" ? "b-done" : m.status === "rejected" ? "b-out" : "b-waiting"}">${m.status === "pending" ? "Manager to check" : m.status === "accepted" ? "Accepted" : m.status === "cleared" ? "Cleared" : "Rejected"}</span></div>`).join("")}` : ""}
     ${mine.sheets.some((s) => s.date !== mine.today) ? `<details class="hist" style="margin-top:14px"><summary>Earlier this week</summary>
       ${mine.sheets.filter((s) => s.date !== mine.today).reverse().map((s) => { const tt = lnTotals(s); return `<div>${esc(s.date)} · ${esc(s.building)} · out ${lnSum(tt.issued)} · back ${lnSum(tt.dirty) + lnSum(tt.clean)} · missing ${lnSum(tt.missing)}${s.approved ? " · approved" : ""}</div>`; }).join("")}</details>` : ""}`;
   $("#mbB").onchange = (e) => { mine.building = e.target.value; localStorageSet("ccl_bld", mine.building); };
