@@ -51,6 +51,7 @@ async function start() {
 
 const svg = (d) => `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const ICON = {
+  clean: svg('<path d="M9 3h6v3l2 2v12a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V8l2-2z"/><path d="M9 6h6M10 12h4"/>'),
   day: svg('<rect x="5" y="3.5" width="14" height="18" rx="2"/><path d="M9 3.5V2.5h6v1M8.5 10h7M8.5 14h7M8.5 18h4"/>'),
   plus: svg('<path d="M12 5v14M5 12h14"/>'),
   month: svg('<path d="M3 21h18"/><rect x="5" y="11" width="3" height="7"/><rect x="10.5" y="6" width="3" height="12"/><rect x="16" y="9" width="3" height="9"/>'),
@@ -101,7 +102,7 @@ function render() {
     return renderMine();
   }
   const mgr = state.user.role === "manager";
-  const tabs = [["day", ICON.day, "Daily sheets"], ["recon", ICON.recon, "Reconcile"], ["issue", ICON.plus, "Issue linen"], ["rooms", ICON.rooms, "Rooms today"], ["floor", ICON.floor, "Machines"], ["stock", ICON.stock, "Stock take"], ["shift", ICON.shift, "Shift report"], ["month", ICON.month, "Month report"]];
+  const tabs = [["day", ICON.day, "Daily sheets"], ["recon", ICON.recon, "Reconcile"], ["issue", ICON.plus, "Issue linen"], ["rooms", ICON.rooms, "Rooms today"], ["floor", ICON.floor, "Machines"], ["stock", ICON.stock, "Stock take"], ["clean", ICON.clean, "Cleaning materials"], ["shift", ICON.shift, "Shift report"], ["month", ICON.month, "Month report"]];
   if (mgr) tabs.push(["setup", ICON.setup, "Settings"]);
   document.body.classList.toggle("navtop", mgr);
   // phones (bottom bar): five buttons, the rest under "More"
@@ -126,6 +127,7 @@ function render() {
   if (state.tab === "rooms") return renderRooms();
   if (state.tab === "recon") return renderRecon();
   if (state.tab === "stock") return renderStock();
+  if (state.tab === "clean") return renderCleaning();
   if (state.tab === "month") return renderLinenMonth("");
   if (state.tab === "setup" && mgr) return renderLinenSetup("");
   return renderLinen();
@@ -681,7 +683,7 @@ async function renderLinen() {
     ${slipOff ? `<p class="warnline amber" style="margin:4px 0 8px">${slipOff} sheet${slipOff === 1 ? "" : "s"} where the count is not the same as her slip (issued or returned), or there was no slip. Open ${slipOff === 1 ? "it" : "them"} to check.</p>` : ""}
     ${waitingCountPanel(waitRows)}
     ${stillOutPanel(outRows)}
-    ${basketPanel(bList, isToday)}
+    ${basketLine(bList, isToday)}
     ${waitingSlips(linen.sheets.list)}
     <button class="btn gold block" id="lnIssue" style="margin:8px 0 14px">+ Issue linen from a paper slip</button>
     ${list.length ? list.map((s) => `<div class="card lncard" data-ln="${s.id}">
@@ -696,7 +698,7 @@ async function renderLinen() {
   wireWaiting($("#app"), linen.sheets.list);
   wireStillOut($("#app"), outRows);
   wireWaitingCount($("#app"), waitRows);
-  wireBaskets($("#app"));
+  if ($("#goClean")) $("#goClean").onclick = () => { state.tab = "clean"; render(); window.scrollTo(0, 0); };
   clearInterval(linen.timer);
   if (linen.date === linen.cfg.today) linen.timer = setInterval(() => { // new slips from phones appear by themselves
     if (state.tab === "day" && $("#sheet").classList.contains("hidden") && state.user) { linen.sheets = null; renderLinen(); }
@@ -1160,7 +1162,6 @@ function renderLinenSetup(head) {
         <p class="muted small-note" style="margin:6px 0 0">Checkout linen must be back by the checkout time; turndown linen, plus any checkout linen still out, by the turndown time.</p></div>
       <h3>Laundry machines</h3><div class="card" id="machineSetup"><p class="muted">Loading…</p></div>
       <h3>Staff logins</h3><div class="card" id="staffLogins"><p class="muted">Loading…</p></div>
-      <h3>Housekeeper's basket</h3><div class="card" id="basketSetup"><p class="muted">Loading…</p></div>
       <h3>Fresh start — clear all linen still out</h3><div class="card" id="freshStart"><p class="muted">Loading…</p></div>
       <p id="sErr" style="color:var(--red);min-height:1.2em"></p>
       <button class="btn gold block" id="sSave">Save settings</button>`;
@@ -1191,7 +1192,7 @@ function renderLinenSetup(head) {
     renderStaffLogins();
     renderMachineSetup($("#machineSetup"));
     renderFreshStart($("#freshStart"));
-    renderBasketSetup($("#basketSetup"));
+
     $("#sSave").onclick = async () => {
       sync();
       try {
@@ -1204,16 +1205,23 @@ function renderLinenSetup(head) {
 }
 
 // ---------- what goes into every housekeeper's basket (filled in by itself each day)
-async function renderBasketSetup(box) {
+async function renderBasketSetup(box, mgr = true) {
   let items;
   try { items = (await api("baskets/config")).items.map((i) => ({ ...i })); } catch (e) { box.innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
+  baskets.items = items.map((i) => ({ ...i }));
+  if (!mgr) {
+    box.innerHTML = `<div class="setrow"><b>Product</b><b>In each basket</b></div>${items.map((i) => `<div class="bline"><span>${esc(i.name)}</span><span>${i.qty || `<span class="muted small-note">only as extra</span>`}</span></div>`).join("")}
+      <p class="muted small-note">A manager can add products or change the numbers.</p>`;
+    return;
+  }
   const draw = () => {
-    box.innerHTML = `<p class="small-note" style="margin-top:0">Every housekeeper's basket is filled with this list each day. She checks it before she leaves and the laundry checks it back.</p>
-      ${items.map((i, n) => `<div class="setrow"><input class="t" data-bn="${n}" value="${esc(i.name)}" maxlength="50" placeholder="Item">
+    box.innerHTML = `<p class="small-note" style="margin-top:0">The number is how many go into <b>every</b> basket each day. Put <b>0</b> for a product that is only given when needed (it can then be added with "Give extra").</p>
+      <div class="setrow small-note muted"><span>Product</span><span>In each basket</span><span></span></div>
+      ${items.map((i, n) => `<div class="setrow"><input class="t" data-bn="${n}" value="${esc(i.name)}" maxlength="50" placeholder="Product, e.g. Bleach (bottle)">
         <input class="t" data-bq="${n}" type="number" min="0" max="99" value="${i.qty}" style="max-width:80px" title="How many in each basket">
         <button class="btn light small" data-bx="${n}" title="Remove">✕</button></div>`).join("")}
-      <div class="row wrap"><button class="btn light small" id="bAdd">+ Add item</button><button class="btn gold small" id="bSave">Save basket list</button></div>
-      <p class="muted small-note">Changes apply to baskets filled from tomorrow (today's baskets keep their list).</p>`;
+      <div class="row wrap"><button class="btn light small" id="bAdd">+ Add product</button><button class="btn gold small" id="bSave">Save products</button></div>
+      <p class="muted small-note">Changes apply to baskets filled from the next one onwards (baskets already out keep their list — use "Give extra" for those).</p>`;
     const sync = () => {
       box.querySelectorAll("[data-bn]").forEach((x) => (items[+x.dataset.bn].name = x.value));
       box.querySelectorAll("[data-bq]").forEach((x) => (items[+x.dataset.bq].qty = +x.value || 0));
@@ -1222,7 +1230,7 @@ async function renderBasketSetup(box) {
     box.querySelector("#bAdd").onclick = () => { sync(); items.push({ id: "", name: "", qty: 1 }); draw(); };
     box.querySelector("#bSave").onclick = async () => {
       sync();
-      try { items = (await api("baskets/config", { method: "POST", body: { items } })).items.map((i) => ({ ...i })); toast("Basket list saved"); draw(); }
+      try { items = (await api("baskets/config", { method: "POST", body: { items } })).items.map((i) => ({ ...i })); toast("Products saved"); baskets.items = items.map((i) => ({ ...i })); draw(); }
       catch (e) { toast(e.message); }
     };
   };
@@ -1701,16 +1709,24 @@ function wireBasketMine(root, b) {
 const baskets = { date: null, list: null, reasons: [] };
 async function loadBaskets(date) {
   if (baskets.date === date && baskets.list && Date.now() - baskets.at < 30000) return baskets.list;
-  try { const r = await api("baskets?date=" + date); Object.assign(baskets, { date, list: r.baskets, reasons: r.reasons, at: Date.now() }); }
+  try { const r = await api("baskets?date=" + date); Object.assign(baskets, { date, list: r.baskets, reasons: r.reasons, items: r.items || baskets.items, at: Date.now() }); }
   catch { Object.assign(baskets, { date, list: [], at: Date.now() }); }
   return baskets.list;
 }
-function basketPanel(list, isToday) {
+// Daily sheets: one line; everything else is on the Cleaning materials tab
+function basketLine(list, isToday) {
+  if (!list.length) return "";
+  const late = isToday && nowCT() > lnTimes().turndownBy;
+  const notBack = list.filter((b) => !b.back).length, noCheck = list.filter((b) => !b.out && !b.back).length;
+  const shortBack = list.filter((b) => b.back && Object.keys(b.back.short).length).length;
+  return `<button class="btn light block basketline" id="goClean">🧴 Cleaning materials · ${list.length} basket${list.length === 1 ? "" : "s"} out${noCheck ? ` · ${noCheck} not checked by her` : ""}${notBack ? ` · <span class="${late ? "neg" : ""}">${notBack} not back</span>` : ""}${shortBack ? ` · <span class="neg">${shortBack} short</span>` : ""} ›</button>`;
+}
+function basketPanel(list, isToday, all) {
   if (!list.length) return "";
   const T = lnTimes(), late = isToday && nowCT() > T.turndownBy;
   const notBack = list.filter((b) => !b.back), noCheck = list.filter((b) => !b.out && !b.back);
   const shortOut = list.filter((b) => b.out && Object.keys(b.out.short).length), shortBack = list.filter((b) => b.back && Object.keys(b.back.short).length);
-  const rows = list.filter((b) => !b.back || Object.keys(b.back.short).length || (b.out && Object.keys(b.out.short).length));
+  const rows = all ? list : list.filter((b) => !b.back || Object.keys(b.back.short).length || (b.out && Object.keys(b.out.short).length));
   const line = (b) => {
     const st = b.back ? (Object.keys(b.back.short).length ? `<span class="neg">Not back: ${esc(bText(b, b.back.short))}</span>` : "Back ✓")
       : !b.out ? `<span class="${late ? "neg" : ""}">Not checked by her${late ? " · not back" : ""}</span>` : late ? `<span class="neg">Not back yet</span>` : "Out";
@@ -1734,14 +1750,17 @@ function basketDetail(b) {
   }).join("");
   openSheet(`<h2>${esc(b.hkName)}'s basket</h2><p class="muted" style="margin-top:-6px">${esc(b.date)}</p>
     <div class="tablewrap"><table class="lntable"><thead><tr><th>Item</th><th>In basket</th><th>Short when she left</th><th>Back</th><th>Not back</th></tr></thead><tbody>${rows}</tbody></table></div>
+    ${(b.extra || []).map((e) => `<p class="small-note">Extra given ${new Date(e.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} by ${esc(e.by)}: ${esc(bText(b, e.items))}${e.note ? ` (${esc(e.note)})` : ""}</p>`).join("")}
     ${!b.out ? `<p class="warnline amber">She has not checked her basket yet.</p>` : b.out.note ? `<p class="small-note">Her note: ${esc(b.out.note)}</p>` : ""}
     <div class="row wrap" style="margin-top:10px">
+      ${!b.back ? `<button class="btn" id="bdAdd">Give extra / other products</button>` : ""}
       ${!b.back ? `<button class="btn light" id="bdOut">${b.out ? "Change what was short when she left" : "Check it for her before she leaves"}</button>` : ""}
       ${!b.back || state.user.role === "manager" ? `<button class="btn green" id="bdRet">${b.back ? "Correct the count back" : "Check back"}</button>` : ""}</div>
     <details class="hist" style="margin-top:12px"><summary>History (${b.log.length})</summary>
       ${b.log.map((h) => `<div>${new Date(h.at).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} · ${esc(h.by)} — ${esc(h.text)}</div>`).join("")}</details>
     <button class="btn light block" data-close style="margin-top:12px">Close</button>`, (s) => {
     if (s.querySelector("#bdOut")) s.querySelector("#bdOut").onclick = () => basketOutForm(b);
+    if (s.querySelector("#bdAdd")) s.querySelector("#bdAdd").onclick = () => basketAddForm(b);
     if (s.querySelector("#bdRet")) s.querySelector("#bdRet").onclick = () => basketReturnForm(b);
   });
 }
@@ -1785,7 +1804,50 @@ function basketReturnForm(b) {
     };
   });
 }
-function renderLinenIfDay() { if (state.tab === "day") { baskets.at = Date.now(); renderLinen(); } }
+function renderLinenIfDay() { baskets.at = Date.now(); if (state.tab === "day") renderLinen(); if (state.tab === "clean") renderCleaning(); }
+function basketAddForm(b) {
+  const all = baskets.items || [];
+  openSheet(`<h2>Give ${esc(b.hkName)} extra</h2>
+    <p class="muted">Extra of what is already in her basket, or a product that is not in the standard basket. It is added to what she must bring back.</p>
+    ${all.map((i) => `<div class="bline"><span>${esc(i.name)} <span class="muted small-note">${b.items[i.id] ? `· has ${b.items[i.id]}` : "· not in her basket"}</span></span>
+      <label class="small-note">add <input type="number" inputmode="numeric" min="0" max="99" class="t q" data-ba="${i.id}" placeholder="0"></label></div>`).join("")}
+    <p class="small-note">Product not on the list? A manager can add it under <b>Products</b> on this tab.</p>
+    <label class="f" for="baNote">Note (optional)</label><input id="baNote" class="t" maxlength="200" placeholder="e.g. big apartment, oven to clean">
+    <p id="baErr" style="color:var(--red);min-height:1.2em"></p>
+    <div class="row"><button class="btn light" id="baBack">Back</button><button class="btn gold" id="baSave">Give</button></div>`, (s) => {
+    s.querySelector("#baBack").onclick = () => basketDetail(b);
+    s.querySelector("#baSave").onclick = async () => {
+      const items = {}; s.querySelectorAll("[data-ba]").forEach((x) => { if (+x.value > 0) items[x.dataset.ba] = +x.value; });
+      try { const r = await api(`baskets/${b.id}/add`, { method: "POST", body: { items, note: s.querySelector("#baNote").value } }); basketSaved(r.basket); toast("Added to her basket"); basketDetail(r.basket); renderLinenIfDay(); }
+      catch (e) { s.querySelector("#baErr").textContent = e.message; }
+    };
+  });
+}
+
+// ---------- Cleaning materials tab: every housekeeper's basket for the day, and the product list
+const cleanTab = { date: null };
+async function renderCleaning() {
+  const app = $("#app"), mgr = state.user.role === "manager";
+  const date = (cleanTab.date = cleanTab.date || linen.cfg.today), isToday = date === linen.cfg.today;
+  baskets.at = 0;
+  const list = await loadBaskets(date);
+  const have = new Set(list.map((b) => b.housekeeper));
+  const missingHk = linen.cfg.housekeepers.filter((h) => h.active && !have.has(h.id));
+  app.innerHTML = `<div class="filters"><input type="date" id="clDate" class="t" value="${esc(date)}" max="${esc(linen.cfg.today)}" style="max-width:180px"></div>
+    <h2 style="margin:6px 0">Cleaning materials</h2>
+    <p class="muted small-note" style="margin-top:0">Every housekeeper gets a basket with the products below. It fills itself with her first linen of the day; she checks it before she leaves and you check it back.</p>
+    ${list.length ? basketPanel(list, isToday, true) : `<div class="empty">No baskets ${isToday ? "yet today — they start with each housekeeper's first linen" : "on this day"}.</div>`}
+    ${isToday && missingHk.length ? `<div class="row wrap" style="margin:6px 0 12px"><select id="clHk" class="t" style="max-width:220px"><option value="">Housekeeper without a basket…</option>${missingHk.map((h) => `<option value="${h.id}">${esc(h.name)}</option>`).join("")}</select>
+      <button class="btn light small" id="clStart">Give her a basket</button></div>` : ""}
+    <h3>Products</h3><div class="card" id="basketSetup"></div>`;
+  wireBaskets(app);
+  $("#clDate").onchange = (e) => { if (e.target.value) { cleanTab.date = e.target.value; renderCleaning(); } };
+  if ($("#clStart")) $("#clStart").onclick = async () => {
+    const id = $("#clHk").value; if (!id) return toast("Choose the housekeeper");
+    try { await api("baskets", { method: "POST", body: { housekeeper: id, date } }); toast("Basket given"); renderCleaning(); } catch (e) { toast(e.message); }
+  };
+  renderBasketSetup($("#basketSetup"), mgr);
+}
 
 function localStorageGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
 function localStorageSet(k, v) { try { localStorage.setItem(k, v); } catch {} }
