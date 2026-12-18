@@ -236,6 +236,7 @@ function lnStatus(s) {
   const rb = (past(rc.T.checkoutBy) && rc.co.notBackN ? `<span class="badge b-out">Checkout: ${rc.co.notBackN} not back by ${rc.T.checkoutBy}</span>` : "")
     + (past(rc.T.turndownBy) && rc.td.notBackN ? `<span class="badge b-out">Turndown: ${rc.td.notBackN} not back by ${rc.T.turndownBy}</span>` : "");
   const sb = rb + (wt ? `<span class="badge b-waiting">${wt} slip${wt === 1 ? "" : "s"} waiting</span>` : "") + slipBadge(t), pb = pend ? `<span class="badge b-waiting">${pend} to check</span>` : "";
+  if (pendingIn(s).length && !s.approved) return `<span class="badge b-time">Handed in ${esc(pendingIn(s)[0].receivedHM)} — not counted yet</span>`;
   if (s.cleared) return `<span class="badge b-waiting">Cleared at fresh start</span>${sb}`;
   if (s.approved) return `<span class="badge b-done">Approved ✓</span>${sb}`;
   if (!s.issues.length) return sb;
@@ -327,7 +328,7 @@ function wireShort(s, p, sheet, getKind, getBack) {
 }
 
 // the receiver says which return it is (checkout or turndown) and when it came in
-function retKindField(p, kind, fixedHM) {
+function retKindField(p, kind, fixedHM, startHM) {
   const T = lnTimes(), now = nowCT();
   const k = kind || (now <= T.checkoutBy ? "checkout" : "stay");
   return `<label class="f">Which return is it?</label>
@@ -335,8 +336,8 @@ function retKindField(p, kind, fixedHM) {
       <button type="button" data-k="checkout" class="${k === "checkout" ? "on" : ""}">Checkout linen<small>due by ${esc(T.checkoutBy)}</small></button>
       <button type="button" data-k="stay" class="${k === "stay" ? "on" : ""}">Turndown linen<small>due by ${esc(T.turndownBy)}</small></button></div>
     ${fixedHM ? `<p class="muted small-note">Sent from her phone at ${esc(fixedHM)} — that is the time it counts as received.</p>`
-      : `<label class="f" for="${p}At">Time she brought it in</label><input id="${p}At" class="t" type="time" value="${esc(now)}" style="max-width:140px">
-      <p class="muted small-note">Change it if she handed it in earlier and you are only counting now.</p>`}
+      : `<label class="f" for="${p}At">Time she brought it in</label><input id="${p}At" class="t" type="time" value="${esc(startHM || now)}" style="max-width:140px">
+      <p class="muted small-note">${startHM ? `Handed in at ${esc(startHM)} and marked "not counted yet" — that is the time it counts as received.` : "Change it if she handed it in earlier and you are only counting now."}</p>`}
     <p id="${p}RkNote" class="warnline red hidden"></p>`;
 }
 function wireRetKind(s, p) {
@@ -355,9 +356,70 @@ function wireRetKind(s, p) {
 
 // ---------- housekeepers who still have linen out (today, and earlier days not yet settled)
 // still out = issued − returned (dirty + clean) − reported missing. Grouped per housekeeper (all her buildings that day).
+// bags handed in but not counted yet (several housekeepers at once): counted later, at the time they arrived
+const pendingIn = (sheet) => (sheet.received || []).filter((r) => !r.countedAt);
+const inFrom = (r) => (r.from === "driver" ? "brought by the driver" + (r.driver ? ` (${r.driver})` : "") : "brought by herself");
+function waitingCountRows(sheets) {
+  const groups = {};
+  for (const s of sheets) { if (s.approved || !pendingIn(s).length) continue; (groups[s.date + "|" + s.housekeeper] = groups[s.date + "|" + s.housekeeper] || []).push(s); }
+  return Object.values(groups).map((list) => {
+    const p = list.flatMap(pendingIn).sort((a, b) => a.at - b.at);
+    return { list, name: list[0].hkName, date: list[0].date, first: p[0], bags: p.reduce((a, r) => a + (r.bags || 0), 0), mins: Math.round((Date.now() - p[0].at) / 60000) };
+  }).sort((a, b) => b.mins - a.mins);
+}
+function waitingCountPanel(rows) {
+  if (!rows.length) return "";
+  const ago = (m) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`);
+  return `<div class="card outpanel waitcount"><div class="mhead"><b>Handed in — not counted yet · ${rows.length} housekeeper${rows.length === 1 ? "" : "s"}</b></div>
+    ${rows.map((r, i) => `<div class="outrow ${r.mins >= 120 ? "lv2" : "lv0"}" data-wc="${i}"><div><b>${esc(r.name)}</b> · ${r.list.map((s) => esc(s.building)).join(" + ")}
+        <div class="small-note">In at ${esc(r.first.receivedHM)}${r.date !== linen.cfg.today ? ` on ${esc(r.date)}` : ""} · ${esc(inFrom(r.first))}${r.bags ? ` · ${r.bags} bag${r.bags === 1 ? "" : "s"}` : ""}</div></div>
+      <div class="outlbl">waiting ${ago(r.mins)}<br><span>Tap to count</span></div></div>`).join("")}</div>`;
+}
+function wireWaitingCount(root, rows) {
+  root.querySelectorAll("[data-wc]").forEach((el) => (el.onclick = () => {
+    const r = rows[+el.dataset.wc];
+    if (r.list.length === 1) return lnDetail(r.list[0]);
+    openSheet(`<h2>${esc(r.name)}</h2><p class="muted">Count each building's linen</p>${r.list.map((s) => `<button class="btn light block" data-open="${s.id}" style="margin:6px 0">${esc(s.building)} · ${esc(s.ref)}</button>`).join("")}
+      <button class="btn light block" data-close>Close</button>`, (sh) => sh.querySelectorAll("[data-open]").forEach((b) => (b.onclick = () => lnDetail(r.list.find((x) => x.id === b.dataset.open)))));
+  }));
+}
+// mark linen as handed in without counting it yet (one housekeeper, all her buildings that day)
+function lnReceivedForm(list, back) {
+  const T = lnTimes(), now = nowCT();
+  openSheet(`<h2>Handed in — count later</h2><p class="muted">${esc(list[0].hkName)} · ${list.map((s) => esc(s.building)).join(" + ")} — note that her linen is here, and count it when you have time. The time below is the time it counts as received.</p>
+    <label class="f">Which return is it?</label>
+    <div class="seg slipkind" id="hiK" data-kind="${now <= T.checkoutBy ? "checkout" : "stay"}">
+      <button type="button" data-k="checkout" class="${now <= T.checkoutBy ? "on" : ""}">Checkout linen<small>due by ${esc(T.checkoutBy)}</small></button>
+      <button type="button" data-k="stay" class="${now > T.checkoutBy ? "on" : ""}">Turndown linen<small>due by ${esc(T.turndownBy)}</small></button></div>
+    <label class="f" for="hiAt">Time it was handed in</label><input id="hiAt" class="t" type="time" value="${esc(now)}" style="max-width:140px">
+    <label class="f">Brought in by</label>
+    <div class="seg" id="hiF" data-f="housekeeper"><button type="button" data-f="housekeeper" class="on">The housekeeper</button><button type="button" data-f="driver">The driver</button></div>
+    <div id="hiDrv" class="hidden"><label class="f" for="hiDrvN">Driver's name</label><input id="hiDrvN" class="t" maxlength="40"></div>
+    <label class="f" for="hiBags">Number of bags</label><input id="hiBags" class="t" type="number" inputmode="numeric" min="0" max="30" placeholder="0" style="max-width:120px">
+    <label class="f" for="hiNote">Note (optional)</label><input id="hiNote" class="t" maxlength="200">
+    <p id="hiErr" style="color:var(--red);min-height:1.2em"></p>
+    <div class="row"><button class="btn light" id="hiBack">Back</button><button class="btn gold" id="hiSave">Save — count later</button></div>`, (s) => {
+    const g = (id) => s.querySelector("#" + id);
+    g("hiK").querySelectorAll("[data-k]").forEach((b) => (b.onclick = () => { g("hiK").dataset.kind = b.dataset.k; g("hiK").querySelectorAll("[data-k]").forEach((x) => x.classList.toggle("on", x === b)); }));
+    g("hiF").querySelectorAll("[data-f]").forEach((b) => (b.onclick = () => { g("hiF").dataset.f = b.dataset.f; g("hiF").querySelectorAll("[data-f]").forEach((x) => x.classList.toggle("on", x === b)); g("hiDrv").classList.toggle("hidden", b.dataset.f !== "driver"); }));
+    g("hiBack").onclick = back;
+    g("hiSave").onclick = async () => {
+      g("hiSave").disabled = true;
+      try {
+        let last;
+        for (const sh of list) last = (await api(`sheets/${sh.id}/received`, { method: "POST", body: { returnKind: g("hiK").dataset.kind, receivedHM: g("hiAt").value, from: g("hiF").dataset.f, driver: g("hiDrvN").value, bags: list.indexOf(sh) ? 0 : +g("hiBags").value || 0, note: g("hiNote").value } })).sheet;
+        toast("Noted — count it when you can");
+        linen.sheets = null; linen.older = null; $("#sheet").classList.add("hidden");
+        render();
+      } catch (e) { g("hiErr").textContent = e.message; g("hiSave").disabled = false; }
+    };
+  });
+}
+
 function stillOutRows(sheets, todayStr) {
   const T = lnTimes(), now = nowCT(), groups = {};
-  for (const s of sheets) { if (s.approved) continue; (groups[s.date + "|" + s.housekeeper] = groups[s.date + "|" + s.housekeeper] || []).push(s); }
+  const waiting = new Set(sheets.filter((s) => pendingIn(s).length).map((s) => s.date + "|" + s.housekeeper));
+  for (const s of sheets) { if (s.approved || waiting.has(s.date + "|" + s.housekeeper)) continue; (groups[s.date + "|" + s.housekeeper] = groups[s.date + "|" + s.housekeeper] || []).push(s); }
   const rows = [];
   for (const list of Object.values(groups)) {
     const t = {}; for (const s of list) for (const [k, v] of Object.entries(lnTotals(s).unexplained)) t[k] = (t[k] || 0) + v;
@@ -377,9 +439,10 @@ function stillOutPanel(rows) {
   return `<div class="card outpanel"><div class="mhead"><b>Linen still out · ${rows.length} housekeeper${rows.length === 1 ? "" : "s"}${bad ? ` · <span class="neg">${bad} overdue</span>` : ""}</b></div>
     ${rows.map((r, i) => `<div class="outrow lv${r.level}" data-out="${i}"><div><b>${esc(r.name)}</b> · ${r.list.map((s) => esc(s.building)).join(" + ")}
         <div class="small-note">${esc(typesText(r.out))}${r.why ? ` · <span class="why">${esc(r.why.shortReason)}${r.why.shortNote ? " — " + esc(r.why.shortNote) : ""}</span>` : ""}</div></div>
-      <div class="outlbl">${r.n} out<br><span>${esc(r.label)}</span></div></div>`).join("")}</div>`;
+      <div class="outlbl">${r.n} out<br><span>${esc(r.label)}</span><br><button class="btn light small hinbtn" data-hin="${i}">Handed in</button></div></div>`).join("")}</div>`;
 }
 function wireStillOut(root, rows) {
+  root.querySelectorAll("[data-hin]").forEach((b) => (b.onclick = (e) => { e.stopPropagation(); const r = rows[+b.dataset.hin]; lnReceivedForm(r.list, () => $("#sheet").classList.add("hidden")); }));
   root.querySelectorAll("[data-out]").forEach((el) => (el.onclick = () => {
     const r = rows[+el.dataset.out];
     if (r.list.length === 1) return lnDetail(r.list[0]);
@@ -433,7 +496,8 @@ async function renderRecon() {
   const coShort = single.filter((p) => p.r.co.notBackN), tdShort = single.filter((p) => p.r.td.notBackN);
   const multiShort = multi.filter((p) => p.r.co.notBackN || p.r.td.notBackN);
   const noKind = linen.sheets.list.filter((s) => s.returns.some((e) => !e.correction && !e.returnKind)).length;
-  const outRows = stillOutRows([...(isToday ? (await olderOpen()) : []), ...linen.sheets.list].filter((s) => !linen.building || s.building === linen.building), linen.cfg.today);
+  const rcPool = [...(isToday ? (await olderOpen()) : []), ...linen.sheets.list].filter((s) => !linen.building || s.building === linen.building);
+  const outRows = stillOutRows(rcPool, linen.cfg.today), waitRows = waitingCountRows(rcPool);
   app.innerHTML = `<div class="filters">
       <input type="date" id="rcDate" class="t" value="${esc(linen.date)}" style="max-width:170px">
       <select id="rcB"><option value="">All buildings</option>${linen.cfg.buildings.map((b) => `<option ${linen.building === b ? "selected" : ""}>${esc(b)}</option>`).join("")}</select></div>
@@ -444,6 +508,7 @@ async function renderRecon() {
     </div>
     ${isToday && now <= T.checkoutBy ? `<p class="warnline amber">It is ${now} — the checkout check is at ${T.checkoutBy}. Figures so far.</p>` : isToday && now <= T.turndownBy ? `<p class="warnline amber">It is ${now} — the turndown check is at ${T.turndownBy}. Turndown figures so far.</p>` : ""}
     ${noKind ? `<p class="muted small-note">${noKind} sheet${noKind === 1 ? " has returns" : "s have returns"} recorded before checkout/turndown returns were added — those are only in the day's Unexplained on Daily sheets.</p>` : ""}
+    ${waitingCountPanel(waitRows)}
     ${stillOutPanel(outRows)}
     <h3>Checkouts — linen not back by ${T.checkoutBy}</h3>
     ${tbl(coHead, coRows(single), "No checkout slips on this day.")}
@@ -454,6 +519,7 @@ async function renderRecon() {
     ${multi.length ? `<h4>Checkouts</h4>${tbl(coHead, coRows(multi), "No checkout slips.")}<h4>Turndowns</h4>${tbl(tdHead, tdRows(multi), "No stay-over slips.")}` : `<p class="muted">Nobody worked in more than one building on this day.</p>`}
     <button class="btn light" onclick="window.print()" style="margin-top:12px">Print / save as PDF</button>`;
   wireStillOut(app, outRows);
+  wireWaitingCount(app, waitRows);
   $("#rcDate").onchange = (e) => { if (e.target.value) { linen.date = e.target.value; renderRecon(); } };
   $("#rcB").onchange = (e) => { linen.building = e.target.value; renderRecon(); };
   app.querySelectorAll("[data-hk]").forEach((tr) => (tr.onclick = () => {
@@ -595,7 +661,9 @@ async function renderLinen() {
   }
   const out = list.filter((s) => !s.returns.length).length;
   const isToday = linen.date === linen.cfg.today;
-  const outRows = stillOutRows([...(isToday ? (await olderOpen()) : []), ...list].filter((s) => !linen.building || s.building === linen.building), linen.cfg.today);
+  const pool = [...(isToday ? (await olderOpen()) : []), ...list].filter((s) => !linen.building || s.building === linen.building);
+  const outRows = stillOutRows(pool, linen.cfg.today), waitRows = waitingCountRows(pool);
+  const bList = await loadBaskets(linen.date);
   const lateN = list.filter((s) => lnTotals(s).lateSlips).length;
   const slipOff = list.filter((s) => { const t = lnTotals(s); return Object.keys(t.slipDiff).length || Object.keys(t.backDiff).length || t.noSlip; }).length;
   app.innerHTML = `${head}
@@ -611,7 +679,9 @@ async function renderLinen() {
     </div>
     ${lateN ? `<p class="warnline red" style="margin:4px 0 8px">${lateN} housekeeper${lateN === 1 ? "'s checkout slip was" : "s' checkout slips were"} late (after ${esc((linen.cfg.slipTimes || {}).checkoutBy || "11:30")}).</p>` : ""}
     ${slipOff ? `<p class="warnline amber" style="margin:4px 0 8px">${slipOff} sheet${slipOff === 1 ? "" : "s"} where the count is not the same as her slip (issued or returned), or there was no slip. Open ${slipOff === 1 ? "it" : "them"} to check.</p>` : ""}
+    ${waitingCountPanel(waitRows)}
     ${stillOutPanel(outRows)}
+    ${basketPanel(bList, isToday)}
     ${waitingSlips(linen.sheets.list)}
     <button class="btn gold block" id="lnIssue" style="margin:8px 0 14px">+ Issue linen from a paper slip</button>
     ${list.length ? list.map((s) => `<div class="card lncard" data-ln="${s.id}">
@@ -625,6 +695,8 @@ async function renderLinen() {
   $("#lnIssue").onclick = () => lnIssueForm();
   wireWaiting($("#app"), linen.sheets.list);
   wireStillOut($("#app"), outRows);
+  wireWaitingCount($("#app"), waitRows);
+  wireBaskets($("#app"));
   clearInterval(linen.timer);
   if (linen.date === linen.cfg.today) linen.timer = setInterval(() => { // new slips from phones appear by themselves
     if (state.tab === "day" && $("#sheet").classList.contains("hidden") && state.user) { linen.sheets = null; renderLinen(); }
@@ -839,6 +911,7 @@ function lnDetail(sheet) {
     ${t.noSlip ? `<p class="warnline amber">Linen was handed over or returned without a slip${t.noSlip > 1 ? ` (${t.noSlip} times)` : ""}.</p>` : ""}
     ${(sheet.requests || []).length ? `<div class="small-note" style="margin:6px 0">Sent from her phone: ${(sheet.requests || []).map((r) => `${kindName(r)} ${esc(r.atHM)}${r.late ? " (late)" : ""}${r.handledAt ? " ✓" : " — <b>waiting</b>"}`).join(" · ")}</div>` : ""}
     ${slipPhotos.length ? `<div class="sliprow">${slipPhotos.map((e) => `<button class="slipbtn" data-ph="${esc(e.slipPhoto)}" data-lbl="${esc(e.lbl)}"><img src="${photoUrl(e.slipPhoto)}" alt="">${e.lbl} · ${new Date(e.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</button>`).join("")}</div>` : ""}
+    ${pendingIn(sheet).map((r) => `<p class="warnline blue"><b>Handed in at ${esc(r.receivedHM)}</b> — ${esc(inFrom(r))}${r.bags ? `, ${r.bags} bag${r.bags === 1 ? "" : "s"}` : ""} · not counted yet${r.note ? ` (${esc(r.note)})` : ""}. Tap <b>Record return</b> to count it.</p>`).join("")}
     ${sheet.returns.length ? "" : `<p class="muted small-note">Unexplained shows once the linen has been counted back.</p>`}
     ${sheet.missing.length ? `<h3>Missing / damaged by apartment</h3>${sheet.missing.map((m) => `<div class="mline">
         <span><b>${esc(m.room)}</b> · ${m.qty} × ${esc(lnName(m.type))} · ${esc(m.reason)}${m.note ? ` <span class="muted">(${esc(m.note)})</span>` : ""}</span>
@@ -847,6 +920,7 @@ function lnDetail(sheet) {
     ${canEdit ? `<div class="row wrap" style="margin-top:12px">
       <button class="btn" id="ldMore">Add more linen</button>
       <button class="btn green" id="ldRet">Record return</button>
+      <button class="btn light" id="ldRcv">Handed in — count later</button>
       <button class="btn light" id="ldMiss">Report missing</button>
       ${mgr ? `<button class="btn light" id="ldCor">Correction</button>` : ""}
       ${mgr && sheet.returns.length && !sheet.approved ? `<button class="btn gold" id="ldOk">Approve</button>` : ""}</div>` : `<p class="muted">Approved by ${esc(sheet.approved.by)}. Ask a manager for any correction.</p>`}
@@ -863,6 +937,7 @@ function lnDetail(sheet) {
     const q = (id) => s.querySelector(id);
     if (q("#ldMore")) q("#ldMore").onclick = () => lnMoreForm(sheet, act);
     if (q("#ldRet")) q("#ldRet").onclick = () => lnReturnForm(sheet, false, act);
+    if (q("#ldRcv")) q("#ldRcv").onclick = () => lnReceivedForm([sheet], () => lnDetail(sheet));
     if (q("#ldCor")) q("#ldCor").onclick = () => lnCorrect(sheet, act);
     if (q("#ldMiss")) q("#ldMiss").onclick = () => lnMissingForm(sheet, act);
     if (q("#ldOk")) q("#ldOk").onclick = () => act("approve", {}).then(() => toast("Approved")).catch((e) => toast(e.message));
@@ -897,7 +972,7 @@ function lnReturnForm(sheet, _x, act) {
   const t = lnTotals(sheet);
   const ids = lnTypes().filter((x) => t.issued[x.id] || true);
   openSheet(`<h2>Record return</h2><p class="muted">${esc(sheet.hkName)} · ${esc(sheet.ref)} — count what is handed back yourself, then compare with her slip. Damaged linen counts as dirty.</p>
-    ${retKindField("rt")}
+    ${(() => { const pend = pendingIn(sheet)[0]; return retKindField("rt", pend && pend.returnKind, null, pend && pend.receivedHM); })()}
     ${photoField("rt", "1. Photo of her return slip")}
     <label class="f">2. Her slip, and your own count of what comes back</label>
     <div class="slipgrid ret"><div class="sg-h"><span></span><span>Out</span><span>Her slip says returned</span><span>Dirty counted</span><span>Clean counted</span></div>
@@ -1026,9 +1101,32 @@ async function renderLinenMonth(head) {
     </div>
     <p class="muted" style="margin:4px">${all.sheets} sheets · ${all.open} not yet approved · ${all.slipOff} where a count was not the same as her slip (issued or returned), or no slip · ${all.late} late checkout slip${all.late === 1 ? "" : "s"}. Lost value = unexplained + accepted missing × replacement cost (set in Settings).${clearedN ? ` ${clearedN} sheet${clearedN === 1 ? "" : "s"} cleared at a fresh start ${clearedN === 1 ? "is" : "are"} not counted.` : ""}</p>
     ${table("By building", groups.building, true)}${table("By housekeeper", groups.hk, true)}${table("By linen type", groups.type)}
+    <div id="bkMonth"></div>
     <button class="btn light" onclick="window.print()" style="margin-top:12px">Print / save as PDF</button>`;
   wireLinenHead();
   $("#lnMonth").onchange = (e) => { if (e.target.value) { linen.month = e.target.value; renderLinen(); } };
+  basketMonth($("#bkMonth"), from, to);
+}
+// basket items not back, per housekeeper and per item
+async function basketMonth(box, from, to) {
+  let list;
+  try { list = (await api(`baskets?from=${from}&to=${to}`)).baskets; } catch { return; }
+  if (!box.isConnected || !list.length) return;
+  const hk = {}, item = {};
+  for (const b of list) {
+    const o = (hk[b.hkName] = hk[b.hkName] || { baskets: 0, noCheck: 0, notBack: 0, shortOut: 0, shortBack: 0 });
+    o.baskets++; if (!b.out) o.noCheck++; if (!b.back) o.notBack++;
+    for (const [k, v] of Object.entries((b.out && b.out.short) || {})) { o.shortOut += v; const i = (item[bName(b, k)] = item[bName(b, k)] || { out: 0, back: 0, why: {} }); i.out += v; }
+    for (const [k, v] of Object.entries((b.back && b.back.short) || {})) {
+      o.shortBack += v; const i = (item[bName(b, k)] = item[bName(b, k)] || { out: 0, back: 0, why: {} }); i.back += v;
+      const r = b.back.reasons[k]; if (r) i.why[r.reason] = (i.why[r.reason] || 0) + v;
+    }
+  }
+  box.innerHTML = `<h3>Baskets — drying-up cloths, bottles and products</h3>
+    <div class="tablewrap"><table class="lntable"><thead><tr><th>Housekeeper</th><th>Baskets</th><th>Not checked by her</th><th>Never checked back</th><th>Short when leaving</th><th>Not back</th></tr></thead>
+    <tbody>${Object.entries(hk).sort((a, b) => b[1].shortBack - a[1].shortBack).map(([n, o]) => `<tr><td>${esc(n)}</td><td>${o.baskets}</td><td class="${o.noCheck ? "neg" : ""}">${o.noCheck || ""}</td><td class="${o.notBack ? "neg" : ""}">${o.notBack || ""}</td><td>${o.shortOut || ""}</td><td class="${o.shortBack ? "neg" : ""}">${o.shortBack || ""}</td></tr>`).join("")}</tbody></table></div>
+    ${Object.keys(item).length ? `<div class="tablewrap"><table class="lntable"><thead><tr><th>Item</th><th>Short when leaving</th><th>Not back</th><th>Reasons given</th></tr></thead>
+    <tbody>${Object.entries(item).sort((a, b) => b[1].back - a[1].back).map(([n, i]) => `<tr><td>${esc(n)}</td><td>${i.out || ""}</td><td class="${i.back ? "neg" : ""}">${i.back || ""}</td><td class="small-note">${esc(Object.entries(i.why).map(([r, v]) => `${r} ${v}`).join(" · "))}</td></tr>`).join("")}</tbody></table></div>` : ""}`;
 }
 
 // ---------- settings (managers)
@@ -1062,6 +1160,7 @@ function renderLinenSetup(head) {
         <p class="muted small-note" style="margin:6px 0 0">Checkout linen must be back by the checkout time; turndown linen, plus any checkout linen still out, by the turndown time.</p></div>
       <h3>Laundry machines</h3><div class="card" id="machineSetup"><p class="muted">Loading…</p></div>
       <h3>Staff logins</h3><div class="card" id="staffLogins"><p class="muted">Loading…</p></div>
+      <h3>Housekeeper's basket</h3><div class="card" id="basketSetup"><p class="muted">Loading…</p></div>
       <h3>Fresh start — clear all linen still out</h3><div class="card" id="freshStart"><p class="muted">Loading…</p></div>
       <p id="sErr" style="color:var(--red);min-height:1.2em"></p>
       <button class="btn gold block" id="sSave">Save settings</button>`;
@@ -1092,12 +1191,39 @@ function renderLinenSetup(head) {
     renderStaffLogins();
     renderMachineSetup($("#machineSetup"));
     renderFreshStart($("#freshStart"));
+    renderBasketSetup($("#basketSetup"));
     $("#sSave").onclick = async () => {
       sync();
       try {
         linen.cfg = await api("config", { method: "POST", body: { types, housekeepers: hks, slipTimes: { checkoutBy: $("#stCo").value, stayFrom: $("#stSo").value, turndownBy: $("#stTd").value } } });
         toast("Settings saved"); state.tab = "day"; render();
       } catch (e) { $("#sErr").textContent = e.message; }
+    };
+  };
+  draw();
+}
+
+// ---------- what goes into every housekeeper's basket (filled in by itself each day)
+async function renderBasketSetup(box) {
+  let items;
+  try { items = (await api("baskets/config")).items.map((i) => ({ ...i })); } catch (e) { box.innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
+  const draw = () => {
+    box.innerHTML = `<p class="small-note" style="margin-top:0">Every housekeeper's basket is filled with this list each day. She checks it before she leaves and the laundry checks it back.</p>
+      ${items.map((i, n) => `<div class="setrow"><input class="t" data-bn="${n}" value="${esc(i.name)}" maxlength="50" placeholder="Item">
+        <input class="t" data-bq="${n}" type="number" min="0" max="99" value="${i.qty}" style="max-width:80px" title="How many in each basket">
+        <button class="btn light small" data-bx="${n}" title="Remove">✕</button></div>`).join("")}
+      <div class="row wrap"><button class="btn light small" id="bAdd">+ Add item</button><button class="btn gold small" id="bSave">Save basket list</button></div>
+      <p class="muted small-note">Changes apply to baskets filled from tomorrow (today's baskets keep their list).</p>`;
+    const sync = () => {
+      box.querySelectorAll("[data-bn]").forEach((x) => (items[+x.dataset.bn].name = x.value));
+      box.querySelectorAll("[data-bq]").forEach((x) => (items[+x.dataset.bq].qty = +x.value || 0));
+    };
+    box.querySelectorAll("[data-bx]").forEach((b) => (b.onclick = () => { sync(); items.splice(+b.dataset.bx, 1); draw(); }));
+    box.querySelector("#bAdd").onclick = () => { sync(); items.push({ id: "", name: "", qty: 1 }); draw(); };
+    box.querySelector("#bSave").onclick = async () => {
+      sync();
+      try { items = (await api("baskets/config", { method: "POST", body: { items } })).items.map((i) => ({ ...i })); toast("Basket list saved"); draw(); }
+      catch (e) { toast(e.message); }
     };
   };
   draw();
@@ -1521,7 +1647,9 @@ async function renderMine() {
       <div class="small-note">${esc(Object.entries(r.items).map(([k, v]) => `${v} ${lnName(k).toLowerCase()}`).join(", ") || "—")}</div>${detail}</div>${status}</div></div>`;
   };
   const shortages = todays.flatMap((s) => s.missing.map((m) => ({ ...m, building: s.building })));
+  let basket = null; try { basket = (await api("baskets/mine")).basket; } catch {}
   app.innerHTML = `<p class="muted center" style="margin:4px 0 10px">Hello ${esc(state.user.name)} · ${esc(mine.today)}</p>
+    ${basketMineCard(basket)}
     <label class="f" for="mbB">Building</label>
     <select id="mbB" class="t"><option value="">Choose…</option>${linen.cfg.buildings.map((b) => `<option ${mine.building === b ? "selected" : ""}>${esc(b)}</option>`).join("")}</select>
     <div class="bigbtns">
@@ -1535,6 +1663,7 @@ async function renderMine() {
       <span class="badge ${m.status === "accepted" ? "b-done" : m.status === "rejected" ? "b-out" : "b-waiting"}">${m.status === "pending" ? "Manager to check" : m.status === "accepted" ? "Accepted" : m.status === "cleared" ? "Cleared" : "Rejected"}</span></div>`).join("")}` : ""}
     ${mine.sheets.some((s) => s.date !== mine.today) ? `<details class="hist" style="margin-top:14px"><summary>Earlier this week</summary>
       ${mine.sheets.filter((s) => s.date !== mine.today).reverse().map((s) => { const tt = lnTotals(s); return `<div>${esc(s.date)} · ${esc(s.building)} · out ${lnSum(tt.issued)} · back ${lnSum(tt.dirty) + lnSum(tt.clean)} · missing ${lnSum(tt.missing)}${s.approved ? " · approved" : ""}</div>`; }).join("")}</details>` : ""}`;
+  wireBasketMine(app, basket);
   $("#mbB").onchange = (e) => { mine.building = e.target.value; localStorageSet("ccl_bld", mine.building); };
   $("#myRooms").onclick = () => { if (!mine.building) { toast("Choose your building first"); $("#mbB").focus(); return; } renderHkRooms(); };
   app.querySelectorAll("[data-new]").forEach((b) => (b.onclick = () => {
@@ -1542,6 +1671,122 @@ async function renderMine() {
     mySlipForm(b.dataset.new, todays.find((s) => s.building === mine.building));
   }));
 }
+// ---------- the housekeeper's basket (drying-up cloths, bottles …)
+const bName = (b, id) => (b.list.find((i) => i.id === id) || { name: id }).name;
+const bText = (b, o) => Object.entries(o || {}).filter(([, v]) => v).map(([k, v]) => `${v} ${bName(b, k).toLowerCase()}`).join(", ");
+function bExpected(b) { const o = {}; for (const [k, v] of Object.entries(b.items)) o[k] = Math.max(0, v - ((b.out && b.out.short && b.out.short[k]) || 0)); return o; }
+function basketMineCard(b) {
+  if (!b) return `<div class="card basket"><b>Your basket</b><p class="muted small-note" style="margin:4px 0 0">Your basket list shows here once your linen is issued.</p></div>`;
+  const items = Object.entries(b.items);
+  if (!b.out) return `<div class="card basket todo"><b>Check your basket before you leave</b>
+    <p class="small-note" style="margin:4px 0 8px">It should have the things below. If something is missing, write how many are <b>short</b>. If everything is there, tap <b>Everything is there</b>.</p>
+    ${items.map(([k, v]) => `<div class="bline"><span>${v} × ${esc(bName(b, k))}</span><label class="small-note">short <input type="number" inputmode="numeric" min="0" max="${v}" class="t q" data-bs="${k}" placeholder="0"></label></div>`).join("")}
+    <div class="row" style="margin-top:10px"><button class="btn green" id="bkAll">Everything is there</button><button class="btn light" id="bkShort">Save what is short</button></div></div>`;
+  return `<div class="card basket"><b>Your basket</b> · ${items.map(([k, v]) => `${v} ${esc(bName(b, k).toLowerCase())}`).join(", ")}
+    <div class="small-note" style="margin-top:4px">${Object.keys(b.out.short).length ? `You said short: <b>${esc(bText(b, b.out.short))}</b>` : "You checked it: everything there ✓"}
+    ${b.back ? ` · Checked back at the laundry ${hm(b.back.at)}${Object.keys(b.back.short).length ? ` — <span class="neg">not back: ${esc(bText(b, b.back.short))}</span>` : " — everything back ✓"}` : " · Bring everything back at the end of the day."}</div></div>`;
+}
+function wireBasketMine(root, b) {
+  if (!b || b.out) return;
+  const save = async (all) => {
+    const short = {}; if (!all) root.querySelectorAll("[data-bs]").forEach((x) => { if (+x.value > 0) short[x.dataset.bs] = +x.value; });
+    if (!all && !Object.keys(short).length) return toast("Write how many are short, or tap Everything is there");
+    try { await api(`baskets/${b.id}/check`, { method: "POST", body: { short } }); toast("Basket checked"); renderMine(); } catch (e) { toast(e.message); }
+  };
+  root.querySelector("#bkAll").onclick = () => save(true);
+  root.querySelector("#bkShort").onclick = () => save(false);
+}
+
+// laundry side: the day's baskets — who has not checked, who is not back, what is short
+const baskets = { date: null, list: null, reasons: [] };
+async function loadBaskets(date) {
+  if (baskets.date === date && baskets.list && Date.now() - baskets.at < 30000) return baskets.list;
+  try { const r = await api("baskets?date=" + date); Object.assign(baskets, { date, list: r.baskets, reasons: r.reasons, at: Date.now() }); }
+  catch { Object.assign(baskets, { date, list: [], at: Date.now() }); }
+  return baskets.list;
+}
+function basketPanel(list, isToday) {
+  if (!list.length) return "";
+  const T = lnTimes(), late = isToday && nowCT() > T.turndownBy;
+  const notBack = list.filter((b) => !b.back), noCheck = list.filter((b) => !b.out && !b.back);
+  const shortOut = list.filter((b) => b.out && Object.keys(b.out.short).length), shortBack = list.filter((b) => b.back && Object.keys(b.back.short).length);
+  const rows = list.filter((b) => !b.back || Object.keys(b.back.short).length || (b.out && Object.keys(b.out.short).length));
+  const line = (b) => {
+    const st = b.back ? (Object.keys(b.back.short).length ? `<span class="neg">Not back: ${esc(bText(b, b.back.short))}</span>` : "Back ✓")
+      : !b.out ? `<span class="${late ? "neg" : ""}">Not checked by her${late ? " · not back" : ""}</span>` : late ? `<span class="neg">Not back yet</span>` : "Out";
+    return `<div class="outrow ${b.back && Object.keys(b.back.short).length ? "lv3" : !b.back && late ? "lv2" : "lv1"}" data-bk="${b.id}"><div><b>${esc(b.hkName)}</b>
+      <div class="small-note">${b.out && Object.keys(b.out.short).length ? `Short when she left: ${esc(bText(b, b.out.short))} · ` : ""}${st}</div></div>
+      <div class="outlbl">${b.back ? "" : `<button class="btn light small" data-bkret="${b.id}">Check back</button>`}</div></div>`;
+  };
+  return `<div class="card outpanel basketpanel"><div class="mhead"><b>Baskets · ${list.length} out today</b>
+      <span class="small-note">${noCheck.length ? `${noCheck.length} not checked by her · ` : ""}${notBack.length} not back yet${shortOut.length ? ` · ${shortOut.length} short when leaving` : ""}${shortBack.length ? ` · <span class="neg">${shortBack.length} short on return</span>` : ""}</span></div>
+    ${rows.length ? rows.map(line).join("") : `<p class="small-note">All baskets back, nothing short ✓</p>`}</div>`;
+}
+function wireBaskets(root) {
+  root.querySelectorAll("[data-bkret]").forEach((x) => (x.onclick = (e) => { e.stopPropagation(); basketReturnForm(baskets.list.find((b) => b.id === x.dataset.bkret)); }));
+  root.querySelectorAll("[data-bk]").forEach((x) => (x.onclick = () => basketDetail(baskets.list.find((b) => b.id === x.dataset.bk))));
+}
+const basketSaved = (b) => { baskets.list = (baskets.list || []).map((x) => (x.id === b.id ? b : x)); };
+function basketDetail(b) {
+  const rows = Object.entries(b.items).map(([k, v]) => {
+    const so = (b.out && b.out.short[k]) || 0, bk = b.back ? (b.back.counts[k] || 0) : null, sb = b.back ? (b.back.short[k] || 0) : 0, r = b.back && b.back.reasons[k];
+    return `<tr><td>${esc(bName(b, k))}</td><td>${v}</td><td class="${so ? "neg" : ""}">${so || ""}</td><td>${bk === null ? "–" : bk}</td><td class="${sb ? "neg" : ""}">${sb || ""}${r ? ` <span class="small-note">${esc(r.reason)}${r.note ? " — " + esc(r.note) : ""}</span>` : ""}</td></tr>`;
+  }).join("");
+  openSheet(`<h2>${esc(b.hkName)}'s basket</h2><p class="muted" style="margin-top:-6px">${esc(b.date)}</p>
+    <div class="tablewrap"><table class="lntable"><thead><tr><th>Item</th><th>In basket</th><th>Short when she left</th><th>Back</th><th>Not back</th></tr></thead><tbody>${rows}</tbody></table></div>
+    ${!b.out ? `<p class="warnline amber">She has not checked her basket yet.</p>` : b.out.note ? `<p class="small-note">Her note: ${esc(b.out.note)}</p>` : ""}
+    <div class="row wrap" style="margin-top:10px">
+      ${!b.back ? `<button class="btn light" id="bdOut">${b.out ? "Change what was short when she left" : "Check it for her before she leaves"}</button>` : ""}
+      ${!b.back || state.user.role === "manager" ? `<button class="btn green" id="bdRet">${b.back ? "Correct the count back" : "Check back"}</button>` : ""}</div>
+    <details class="hist" style="margin-top:12px"><summary>History (${b.log.length})</summary>
+      ${b.log.map((h) => `<div>${new Date(h.at).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} · ${esc(h.by)} — ${esc(h.text)}</div>`).join("")}</details>
+    <button class="btn light block" data-close style="margin-top:12px">Close</button>`, (s) => {
+    if (s.querySelector("#bdOut")) s.querySelector("#bdOut").onclick = () => basketOutForm(b);
+    if (s.querySelector("#bdRet")) s.querySelector("#bdRet").onclick = () => basketReturnForm(b);
+  });
+}
+function basketOutForm(b) {
+  openSheet(`<h2>${esc(b.hkName)}'s basket — before she leaves</h2>
+    <p class="muted">How many of each are short? Leave 0 if it is there.</p>
+    ${Object.entries(b.items).map(([k, v]) => `<div class="bline"><span>${v} × ${esc(bName(b, k))}</span><label class="small-note">short <input type="number" inputmode="numeric" min="0" max="${v}" class="t q" data-bs="${k}" value="${(b.out && b.out.short[k]) || ""}" placeholder="0"></label></div>`).join("")}
+    <p id="boErr" style="color:var(--red);min-height:1.2em"></p>
+    <div class="row"><button class="btn light" id="boBack">Back</button><button class="btn gold" id="boSave">Save</button></div>`, (s) => {
+    s.querySelector("#boBack").onclick = () => basketDetail(b);
+    s.querySelector("#boSave").onclick = async () => {
+      const short = {}; s.querySelectorAll("[data-bs]").forEach((x) => { if (+x.value > 0) short[x.dataset.bs] = +x.value; });
+      try { const r = await api(`baskets/${b.id}/check`, { method: "POST", body: { short } }); basketSaved(r.basket); toast("Saved"); basketDetail(r.basket); renderLinenIfDay(); }
+      catch (e) { s.querySelector("#boErr").textContent = e.message; }
+    };
+  });
+}
+function basketReturnForm(b) {
+  const exp = bExpected(b);
+  openSheet(`<h2>Check ${esc(b.hkName)}'s basket back</h2>
+    <p class="muted">Count what is in the basket now. Anything not back needs a reason.</p>
+    ${!b.out ? `<p class="warnline amber">She did not check her basket before leaving, so the full list is expected back.</p>` : Object.keys(b.out.short).length ? `<p class="small-note">She was short when she left: ${esc(bText(b, b.out.short))} — those are not expected back.</p>` : ""}
+    ${Object.entries(exp).map(([k, v]) => `<div class="bret" data-row="${k}"><div class="bline"><span>${esc(bName(b, k))} <span class="muted small-note">· should be ${v}</span></span>
+      <input type="number" inputmode="numeric" min="0" max="99" class="t q" data-bc="${k}" value="${b.back ? b.back.counts[k] ?? "" : ""}" placeholder="?"></div>
+      <div class="bwhy hidden"><select class="t" data-br="${k}"><option value="">Why not back?</option>${baskets.reasons.map((r) => `<option>${esc(r)}</option>`).join("")}</select>
+        <input class="t" data-bn="${k}" maxlength="200" placeholder="Apartment number or note"></div></div>`).join("")}
+    <p id="brErr" style="color:var(--red);min-height:1.2em"></p>
+    <div class="row"><button class="btn light" id="brBack">Back</button><button class="btn green" id="brSave">Save</button></div>`, (s) => {
+    const upd = () => s.querySelectorAll("[data-row]").forEach((row) => {
+      const k = row.dataset.row, v = row.querySelector("[data-bc]").value;
+      row.querySelector(".bwhy").classList.toggle("hidden", !(v !== "" && +v < exp[k]));
+    });
+    s.querySelectorAll("[data-bc]").forEach((x) => (x.oninput = upd)); upd();
+    s.querySelector("#brBack").onclick = () => basketDetail(b);
+    s.querySelector("#brSave").onclick = async () => {
+      const counts = {}, reasons = {};
+      s.querySelectorAll("[data-bc]").forEach((x) => { if (x.value !== "") counts[x.dataset.bc] = +x.value; });
+      s.querySelectorAll("[data-br]").forEach((x) => { reasons[x.dataset.br] = { reason: x.value, note: s.querySelector(`[data-bn="${x.dataset.br}"]`).value }; });
+      try { const r = await api(`baskets/${b.id}/return`, { method: "POST", body: { counts, reasons } }); basketSaved(r.basket); toast("Basket checked back"); basketDetail(r.basket); renderLinenIfDay(); }
+      catch (e) { s.querySelector("#brErr").textContent = e.message; }
+    };
+  });
+}
+function renderLinenIfDay() { if (state.tab === "day") { baskets.at = Date.now(); renderLinen(); } }
+
 function localStorageGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
 function localStorageSet(k, v) { try { localStorage.setItem(k, v); } catch {} }
 
