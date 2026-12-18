@@ -487,3 +487,6 @@ td.neg, .neg { color: var(--red); }
 .bline input.q { width: 64px; display: inline-block; margin-left: 4px; }
 .bret .bwhy { display: flex; gap: 6px; padding: 4px 0 8px; flex-wrap: wrap; }
 .bret .bwhy select { flex: 1 1 180px; } .bret .bwhy input { flex: 1 1 160px; }
+/* a field that must be filled before saving */
+.needfix { outline: 3px solid var(--red, #c0392b); outline-offset: 2px; border-radius: 10px; animation: needfix 1s ease 2; }
+@keyframes needfix { 50% { outline-color: transparent; } }

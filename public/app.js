@@ -955,7 +955,7 @@ function lnMoreForm(sheet, act) {
     storeWarn(s);
     const readIssue = wireIssueFields(s, "mo", () => ({ name: sheet.hkName, building: sheet.building }));
     s.querySelector("#qBack").onclick = () => lnDetail(sheet);
-    s.querySelector("#qSave").onclick = () => act("issue", { ...readIssue(), note: s.querySelector("#qNote").value }).then(() => toast("Saved")).catch((e) => (s.querySelector("#qErr").textContent = e.message));
+    s.querySelector("#qSave").onclick = () => act("issue", { ...readIssue(), note: s.querySelector("#qNote").value }).then(() => toast("Saved")).catch((e) => formErr(s.querySelector("#qErr"), e.message));
   });
 }
 
@@ -966,10 +966,28 @@ function lnQtyForm(sheet, title, label, save) {
     <p id="qErr" style="color:var(--red);min-height:1.2em"></p>
     <div class="row"><button class="btn light" id="qBack">Back</button><button class="btn gold" id="qSave">Save</button></div>`, (s) => {
     s.querySelector("#qBack").onclick = () => lnDetail(sheet);
-    s.querySelector("#qSave").onclick = () => save(s).then(() => toast("Saved")).catch((e) => (s.querySelector("#qErr").textContent = e.message));
+    s.querySelector("#qSave").onclick = () => save(s).then(() => toast("Saved")).catch((e) => formErr(s.querySelector("#qErr"), e.message));
   });
 }
 
+// a form could not be saved: say so where it can be seen (next to Save, and as a pop-up), not only at the bottom
+function formErr(el, msg) {
+  el.textContent = msg; toast(msg);
+  el.scrollIntoView({ block: "center", behavior: "smooth" });
+}
+// list everything still needed before saving, and jump to (and highlight) the first one
+function showProblems(s, errEl, probs) {
+  s.querySelectorAll(".needfix").forEach((x) => x.classList.remove("needfix"));
+  errEl.innerHTML = `<b>Not saved yet — please fix:</b><br>${probs.map(([, m]) => "• " + esc(m)).join("<br>")}`;
+  toast("Not saved yet — " + probs.length + " thing" + (probs.length === 1 ? "" : "s") + " to fix");
+  for (const [id] of probs) {
+    const el = s.querySelector("#" + id); if (!el) continue;
+    const box = el.closest(".slipbox, .shortbox, .sg-r") || el; box.classList.add("needfix");
+  }
+  const first = s.querySelector("#" + probs[0][0]);
+  const target = first && (first.closest(".slipbox, .shortbox, .sg-r") || first);
+  if (target) { target.scrollIntoView({ block: "center", behavior: "smooth" }); if (first.focus && first.type !== "file") setTimeout(() => first.focus({ preventScroll: true }), 300); }
+}
 function lnReturnForm(sheet, _x, act) {
   const t = lnTotals(sheet);
   const ids = lnTypes().filter((x) => t.issued[x.id] || true);
@@ -1014,9 +1032,15 @@ function lnReturnForm(sheet, _x, act) {
     g("qBack").onclick = () => lnDetail(sheet);
     g("qSave").onclick = () => {
       const ph = photo();
+      const probs = [];
+      if (!ph.slipPhoto && !ph.noSlip) probs.push(["rtCam", "Take a photo of her return slip, or tick “No slip today” (at the top)"]);
+      const sr = sh.read();
+      if (!g("rtShort").classList.contains("hidden") && !sr.shortReason) probs.push(["rtShortR", "Less came back than went out — choose why (or count again)"]);
+      if (sr.shortReason === "Other" && !sr.shortNote.trim() && !g("rtShort").classList.contains("hidden")) probs.push(["rtShortN", "Write a note for “Other”"]);
+      if (probs.length) return showProblems(s, g("qErr"), probs);
       act("return", { dirty: readGrid(s, "rd"), clean: readGrid(s, "rc"), slipBack: Object.fromEntries(ids.map((x) => [x.id, +(g("rtS_" + x.id).value || 0)])),
         slipPhoto: ph.slipPhoto, noSlip: ph.noSlip, note: g("qNote").value, ...readKind(), ...sh.read() })
-        .then(() => toast("Return saved")).catch((e) => (g("qErr").textContent = e.message));
+        .then(() => toast("Return saved ✓")).catch((e) => formErr(g("qErr"), e.message));
     };
   });
 }
@@ -1033,7 +1057,7 @@ function lnMissingForm(sheet, act) {
     <div class="row"><button class="btn light" id="qBack">Back</button><button class="btn gold" id="qSave">Save</button></div>`, (s) => {
     s.querySelector("#qBack").onclick = () => lnDetail(sheet);
     s.querySelector("#qSave").onclick = () => act("missing", { room: s.querySelector("#mRoom").value, type: s.querySelector("#mType").value, qty: +s.querySelector("#mQty").value,
-      reason: s.querySelector("#mWhy").value, note: s.querySelector("#qNote").value }).then(() => toast("Reported")).catch((e) => (s.querySelector("#qErr").textContent = e.message));
+      reason: s.querySelector("#mWhy").value, note: s.querySelector("#qNote").value }).then(() => toast("Reported")).catch((e) => formErr(s.querySelector("#qErr"), e.message));
   });
 }
 
@@ -1048,7 +1072,7 @@ function lnCorrect(sheet, act) {
     s.querySelector("#qSave").onclick = () => {
       const k = s.querySelector("input[name=ck]:checked").value, g = readGrid(s, "cx"), note = s.querySelector("#qNote").value;
       const body = k === "issue" ? { kind: "issue", items: g, note } : { kind: "return", dirty: k === "dirty" ? g : {}, clean: k === "clean" ? g : {}, note };
-      act("correct", body).then(() => toast("Correction saved")).catch((e) => (s.querySelector("#qErr").textContent = e.message));
+      act("correct", body).then(() => toast("Correction saved")).catch((e) => formErr(s.querySelector("#qErr"), e.message));
     };
   });
 }
