@@ -476,3 +476,14 @@ td.neg, .neg { color: var(--red); }
 .lntable tr.rowbad td { background: #fdecea; }
 .fromlist { display: flex; flex-direction: column; gap: 6px; }
 .fromopt { display: flex; gap: 8px; align-items: center; padding: 8px 10px; border: 1px solid var(--line, #e5e0d5); border-radius: 10px; background: #fff; font-size: 14px; }
+
+/* handed in — not counted yet */
+.outrow.lv0 { background: #e8f1fb; } .outrow.lv0 .outlbl { color: #1d5fa8; }
+.warnline.blue { background: #e8f1fb; color: #1d4f88; }
+.hinbtn { margin-top: 4px; padding: 3px 8px; font-size: 12px; }
+/* baskets */
+.card.basket.todo { border: 2px solid var(--gold, #c9a227); }
+.bline { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--line, #eee); }
+.bline input.q { width: 64px; display: inline-block; margin-left: 4px; }
+.bret .bwhy { display: flex; gap: 6px; padding: 4px 0 8px; flex-wrap: wrap; }
+.bret .bwhy select { flex: 1 1 180px; } .bret .bwhy input { flex: 1 1 160px; }
