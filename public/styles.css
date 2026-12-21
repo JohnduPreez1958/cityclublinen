@@ -490,3 +490,5 @@ td.neg, .neg { color: var(--red); }
 /* a field that must be filled before saving */
 .needfix { outline: 3px solid var(--red, #c0392b); outline-offset: 2px; border-radius: 10px; animation: needfix 1s ease 2; }
 @keyframes needfix { 50% { outline-color: transparent; } }
+
+.galbtn { margin-left: 6px; }
