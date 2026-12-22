@@ -13,8 +13,28 @@ async function api(path, opts = {}) {
   });
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && path !== "login") { logout(); throw new Error("Please log in again"); }
-  if (!res.ok) throw new Error(data.error || "Something went wrong");
+  if (!res.ok) { const e = new Error(data.error || "Something went wrong"); e.data = data; throw e; }
   return data;
+}
+// one id per form opened, so saving the same form twice (double tap, slow phone) only records it once
+const newOp = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+// save once: the button is locked while saving; "same as before" asks before saving a second time
+async function saveOnce(btn, errEl, send) {
+  if (btn.disabled) return;
+  const label = btn.textContent;
+  btn.disabled = true; btn.textContent = "Saving…";
+  try { await send({}); }
+  catch (e) {
+    if (e.data && e.data.dup === "same") {
+      errEl.innerHTML = `<b>${esc(e.message)}</b><br><span class="small-note">If she really brought a second lot with the same numbers, save it. If you scanned the same slip again, tap Back.</span>
+        <br><button class="btn light small" type="button" data-dupok style="margin-top:6px">Yes — it is a second one, save it</button>`;
+      errEl.scrollIntoView({ block: "center", behavior: "smooth" });
+      errEl.querySelector("[data-dupok]").onclick = async (ev) => {
+        ev.target.disabled = true;
+        try { await send({ confirmDup: true }); } catch (e2) { formErr(errEl, e2.message); ev.target.disabled = false; }
+      };
+    } else formErr(errEl, e.message);
+  } finally { if (btn.isConnected) { btn.disabled = false; btn.textContent = label; } }
 }
 function toast(msg) {
   const t = $("#toast");
@@ -759,13 +779,16 @@ function wirePhoto(s, p, after, label) {
     if (label && !lbl) { g("Ph").textContent = "Choose the housekeeper first, then take the photo"; e.target.value = ""; return; }
     g("Ph").textContent = "Saving photo…";
     try {
+      // fingerprint of the photo file: the same photo used twice is caught
+      st.hash = null;
+      try { const buf = await f.arrayBuffer(); st.hash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", buf))].map((b) => b.toString(16).padStart(2, "0")).join(""); } catch {}
       const dataUrl = await compressPhoto(f, lbl);
       const r = await api("photos", { method: "POST", body: { dataUrl } });
       st.photo = r.key; g("Img").src = dataUrl; g("Img").classList.remove("hidden"); g("Ph").textContent = "Photo saved ✓"; g("No").checked = false;
     } catch (er) { g("Ph").textContent = er.message; }
     after && after();
   };
-  return () => ({ slipPhoto: st.photo, noSlip: g("No").checked, has: !!st.photo });
+  return () => ({ slipPhoto: st.photo, slipHash: st.photo ? st.hash : null, noSlip: g("No").checked, has: !!st.photo });
 }
 const SLIPK = { checkout: "Checkout slip", stay: "Stay-over slip" };
 function issueFields(p, kind) {
@@ -821,7 +844,7 @@ function wireIssueFields(s, p, who) {
   kindNote();
   return () => ({
     slipKind: kindBox.dataset.kind || null,
-    slipPhoto: photo().slipPhoto, noSlip: photo().noSlip,
+    slipPhoto: photo().slipPhoto, slipHash: photo().slipHash, noSlip: photo().noSlip,
     requested: Object.fromEntries(lnTypes().map((t) => [t.id, +(g("Q_" + t.id).value || 0)])),
     items: Object.fromEntries(lnTypes().map((t) => [t.id, +(g("I_" + t.id).value || 0)])),
   });
@@ -955,7 +978,9 @@ function lnMoreForm(sheet, act) {
     storeWarn(s);
     const readIssue = wireIssueFields(s, "mo", () => ({ name: sheet.hkName, building: sheet.building }));
     s.querySelector("#qBack").onclick = () => lnDetail(sheet);
-    s.querySelector("#qSave").onclick = () => act("issue", { ...readIssue(), note: s.querySelector("#qNote").value }).then(() => toast("Saved")).catch((e) => formErr(s.querySelector("#qErr"), e.message));
+    const opId = newOp();
+    s.querySelector("#qSave").onclick = () => saveOnce(s.querySelector("#qSave"), s.querySelector("#qErr"),
+      (extra) => act("issue", { ...readIssue(), note: s.querySelector("#qNote").value, opId, ...extra }).then(() => toast("Saved ✓")));
   });
 }
 
@@ -1007,6 +1032,7 @@ function lnReturnForm(sheet, _x, act) {
     <p id="qErr" style="color:var(--red);min-height:1.2em"></p>
     <div class="row"><button class="btn light" id="qBack">Back</button><button class="btn green" id="qSave">Save return</button></div>`, (s) => {
     const g = (id) => s.querySelector("#" + id);
+    const opId = newOp();
     let photo = () => ({ has: false });
     const check = () => {
       const diffs = [];
@@ -1038,9 +1064,9 @@ function lnReturnForm(sheet, _x, act) {
       if (!g("rtShort").classList.contains("hidden") && !sr.shortReason) probs.push(["rtShortR", "Less came back than went out — choose why (or count again)"]);
       if (sr.shortReason === "Other" && !sr.shortNote.trim() && !g("rtShort").classList.contains("hidden")) probs.push(["rtShortN", "Write a note for “Other”"]);
       if (probs.length) return showProblems(s, g("qErr"), probs);
-      act("return", { dirty: readGrid(s, "rd"), clean: readGrid(s, "rc"), slipBack: Object.fromEntries(ids.map((x) => [x.id, +(g("rtS_" + x.id).value || 0)])),
-        slipPhoto: ph.slipPhoto, noSlip: ph.noSlip, note: g("qNote").value, ...readKind(), ...sh.read() })
-        .then(() => toast("Return saved ✓")).catch((e) => formErr(g("qErr"), e.message));
+      saveOnce(g("qSave"), g("qErr"), (extra) => act("return", { dirty: readGrid(s, "rd"), clean: readGrid(s, "rc"), slipBack: Object.fromEntries(ids.map((x) => [x.id, +(g("rtS_" + x.id).value || 0)])),
+        slipPhoto: ph.slipPhoto, slipHash: ph.slipHash, noSlip: ph.noSlip, note: g("qNote").value, ...readKind(), ...sh.read(), opId, ...extra })
+        .then(() => toast("Return saved ✓")));
     };
   });
 }
