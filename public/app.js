@@ -182,7 +182,7 @@ function wireSetPin(first, root = document) {
     } catch (er) { errEl.textContent = er.message; root.querySelector("#pinSave").disabled = false; }
   };
 }
-async function renderStaffLogins() {
+async function renderStaffLogins(head) {
   const box = $("#staffLogins");
   if (!box) return;
   try {
@@ -190,8 +190,31 @@ async function renderStaffLogins() {
     if (r.demo) { box.innerHTML = `<p class="muted" style="margin:0">Available once the staff PIN list is in Netlify.</p>`; return; }
     const done = r.people.filter((x) => x.ownSet).length;
     box.innerHTML = `<p class="muted" style="margin:0 0 8px">${done} of ${r.people.length} have chosen their own PIN. Someone who forgot theirs: tap Reset, and they log in again with their starting PIN.</p>
+      ${head || ""}
       ${r.people.map((x) => `<div class="dayoff"><span>${esc(x.name)} <small class="muted">· ${esc(x.role)}</small></span>
-        ${x.ownSet ? `<span class="row"><span class="badge b-done">Own PIN set</span><button class="btn light small" data-reset="${esc(x.name)}">Reset</button></span>` : `<span class="badge b-time">Starting PIN</span>`}</div>`).join("")}`;
+        <span class="row">${x.ownSet ? `<span class="badge b-done">Own PIN set</span><button class="btn light small" data-reset="${esc(x.name)}">Reset</button>` : `<span class="badge b-time">Starting PIN${x.pin ? " " + esc(x.pin) : ""}</span>`}
+        ${x.id && x.id !== state.user.staffId ? `<button class="btn light small" data-sremove="${esc(x.id)}" data-sname="${esc(x.name)}">Remove</button>` : ""}</span></div>`).join("")}
+      <form id="staffAdd" style="margin-top:14px;border-top:1px solid var(--line);padding-top:12px"><b>Add a manager or laundry person</b>
+        <div class="setrow" style="margin-top:8px"><input class="t" id="saName" maxlength="40" placeholder="Name" aria-label="Name" autocomplete="off">
+          <select class="t" id="saRole" aria-label="Role"><option value="">Role…</option><option value="laundry">Laundry</option><option value="manager">Manager / supervisor</option></select></div>
+        <button class="btn gold small" id="saGo">Add person</button>
+        <p class="muted small-note" style="margin:8px 0 0">The app gives them a starting PIN to log in with. They choose their own PIN the first time. A manager can approve, correct and change settings.</p>
+        <p id="saErr" style="color:var(--red);min-height:1.2em;margin:4px 0 0"></p></form>`;
+    $("#staffAdd").onsubmit = async (e) => {
+      e.preventDefault();
+      const name = $("#saName").value.trim(), role = $("#saRole").value;
+      if (name.length < 2) { $("#saErr").textContent = "Type the person's name"; return; }
+      if (!role) { $("#saErr").textContent = "Choose the role"; return; }
+      $("#saGo").disabled = true;
+      try {
+        const { person: p } = await api("pins/add", { method: "POST", body: { name, role } });
+        renderStaffLogins(`<div class="warn"><b>${esc(p.name)} is added.</b> Starting PIN: <b style="font-size:20px">${esc(p.pin)}</b><br>Give it to them privately. They log in at cityclublinen.netlify.app.</div>`);
+      } catch (er) { $("#saErr").textContent = er.message; $("#saGo").disabled = false; }
+    };
+    box.querySelectorAll("[data-sremove]").forEach((b) => (b.onclick = async () => {
+      if (!b.dataset.sure) { b.dataset.sure = "1"; b.textContent = "Tap again to remove"; return; }
+      try { await api("pins/remove", { method: "POST", body: { id: b.dataset.sremove } }); toast(`${b.dataset.sname} can no longer log in`); renderStaffLogins(); } catch (e) { toast(e.message); }
+    }));
     box.querySelectorAll("[data-reset]").forEach((b) => (b.onclick = async () => {
       if (!b.dataset.sure) { b.dataset.sure = "1"; b.textContent = "Tap again to reset"; return; }
       try { await api("pins/reset", { method: "POST", body: { name: b.dataset.reset } }); toast(`${b.dataset.reset} can log in with their starting PIN again`); renderStaffLogins(); } catch (e) { toast(e.message); }
