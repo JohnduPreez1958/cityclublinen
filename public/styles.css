@@ -510,3 +510,4 @@ table.pl tr.pl-sup td { text-align: left; }
 .pl-arr { background: #c0261d; color: #fff; border-radius: 3px; padding: 0 3px; font-size: 10px; }
 .pl-new { background: #1f6fd1; color: #fff; border-radius: 3px; padding: 0 3px; font-size: 10px; }
 @media print { table.pl { font-size: 10px; } .pl-b { break-inside: avoid; } }
+main.wide { max-width: none; }

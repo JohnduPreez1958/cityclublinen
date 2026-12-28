@@ -140,6 +140,7 @@ function render() {
     state.tab = b.dataset.tab; if (state.tab === "day") linen.sheets = null; // always fresh (new slips from phones)
     render(); window.scrollTo(0, 0);
   }));
+  document.getElementById("app")?.classList.remove("wide");
   if (state.tab !== "floor") clearInterval(prod.timer);
   if (state.tab !== "day") clearInterval(linen.timer);
   if (state.tab === "floor") return renderFloor();
@@ -2081,7 +2082,7 @@ function renderPlan(d) {
   if (!plans.length) return `<div class="empty">No rooms found in Beds24 for this day.</div>`;
   const cell = (c, multi) => {
     if (!c) return `<td></td>`;
-    const nm = (j) => (multi && j.building !== multi ? (CODES_SHORT[j.building] || j.building) + " " : "") + j.room;
+    const nm = (j) => (multi && j.building !== multi ? (CODES_SHORT[j.building] || j.building) + " " : "") + shortRoom(j);
     const rs = c.rooms.map(nm).join(" ");
     const txt = c.kind === "checkout" ? rs : c.kind === "change" ? rs + " TD" : (c.kind === "light" ? "M " : "E ") + rs;
     const arr = c.rooms.some((j) => j.arriving) ? ` <span class="pl-arr" title="Guest arriving — ready by ${esc(d.checkIn)}">arr</span>` : "";
@@ -2107,9 +2108,16 @@ function renderPlan(d) {
     <p class="muted small-note">Someone who finishes early can go to another building, as on the manual sheet. Apartment sizes (a 2-bed taking two slots) are not counted yet.</p>`;
 }
 const CODES_SHORT = { "Harbour View": "HV", "City Club": "CC" };
+// Beds24 room names often start with the building ("Albert 308", "WEX 522"): the sheet only needs the number
+const shortRoom = (j) => {
+  const r = String(j.room || ""), words = [j.building, ...String(j.building || "").split(" ")].filter((w) => w && w.length > 2);
+  for (const w of words.sort((a, b) => b.length - a.length)) if (r.toLowerCase().startsWith(w.toLowerCase() + " ")) return r.slice(w.length + 1).trim() || r;
+  return r;
+};
 
 async function renderRooms(force) {
   const app = $("#app");
+  app.classList.remove("wide");
   clearInterval(rooms.timer);
   rooms.date = rooms.date || linen.cfg.today;
   if (force || !rooms.data || rooms.data.date !== rooms.date) {
@@ -2165,6 +2173,7 @@ async function renderRooms(force) {
 
   if (rooms.view === "plan") {
     app.innerHTML = head + renderPlan(d);
+    app.classList.add("wide");
   } else if (rooms.view === "report") {
     const per = buildings.filter((b) => !rooms.building || b === rooms.building).map((b) => {
       const js = live.filter((j) => j.building === b), dn = js.filter((j) => rmSt(j) === "inspected");
