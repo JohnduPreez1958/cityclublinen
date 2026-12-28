@@ -2078,34 +2078,51 @@ const longDay = (d) => new Date(d + "T12:00:00").toLocaleDateString("en-ZA", { w
 
 // draft plan laid out like the manual planning sheet (see plan.js)
 function renderPlan(d) {
-  const plans = buildPlan(d.jobs, rooms.building);
+  const all = buildPlan(d.jobs);
+  const plans = rooms.building ? all.filter((p) => p.name === rooms.building || p.name.split(" & ").includes(rooms.building)) : all;
   if (!plans.length) return `<div class="empty">No rooms found in Beds24 for this day.</div>`;
-  const cell = (c, multi) => {
-    if (!c) return `<td></td>`;
+  const shortB = (g) => ({ "City Club Signature": "Signature", "City Club Reserve": "Reserve", "Hotel Bruxelles": "Bruxelles" })[g] || g;
+  const label = (c, multi) => {
     const nm = (j) => (multi && j.building !== multi ? (CODES_SHORT[j.building] || j.building) + " " : "") + shortRoom(j);
     const rs = c.rooms.map(nm).join(" ");
-    const txt = c.kind === "checkout" ? rs : c.kind === "change" ? rs + " TD" : (c.kind === "light" ? "M " : "E ") + rs;
-    const arr = c.rooms.some((j) => j.arriving) ? ` <span class="pl-arr" title="Guest arriving — ready by ${esc(d.checkIn)}">arr</span>` : "";
-    const nw = c.rooms.some((j) => j.added) ? ` <span class="pl-new" title="New after ${esc(d.cutoff)}">new</span>` : "";
-    return `<td class="pl-${c.kind}">${esc(txt)}${arr}${nw}</td>`;
+    return c.kind === "checkout" ? rs : c.kind === "change" ? rs + " TD" : (c.kind === "light" ? "M " : "E ") + rs;
   };
+  const tags = (cs) => (cs.some((c) => c.rooms.some((j) => j.arriving)) ? ` <span class="pl-arr" title="Guest arriving — ready by ${esc(d.checkIn)}">arr</span>` : "")
+    + (cs.some((c) => c.rooms.some((j) => j.added)) ? ` <span class="pl-new" title="New after ${esc(d.cutoff)}">new</span>` : "");
+  const total = all.reduce((a, p) => a + p.rows.filter((r) => r.parts[0].group === p.name).length, 0);
   return `<div class="warnline info noprint">A trial plan from Beds24, to check the room split and timing. Housekeepers are numbered — nobody is allocated or messaged.
-      Checkouts first (guest arriving = <span class="pl-arr">arr</span>, done first), then <b>TD</b> (stay-over linen change, 1 per slot), then <b>M</b> minis (2 per slot), then <b>E</b> empty-room checks (5 min each).</div>
-    <div class="pl-key noprint"><span class="pl-checkout">checkout</span><span class="pl-change">TD</span><span class="pl-light">mini</span><span class="pl-empty">empty check</span></div>
+      Each person gets checkouts first (guest arriving = <span class="pl-arr">arr</span>, done first), then <b>TD</b>, then <b>M</b> minis (2 per slot), then <b>E</b> empty checks.
+      Someone without a full day in one building is combined with another building, moving no later than 14:30. <b>${total} housekeepers</b> in all.</div>
+    <div class="pl-key noprint"><span class="pl-checkout">checkout</span><span class="pl-change">TD</span><span class="pl-light">mini</span><span class="pl-empty">empty check</span><span class="pl-away">other building</span></div>
     ${plans.map((p) => {
-      const multi = p.name.includes("&") ? p.rows.flat().flatMap((c) => c.rooms)[0]?.building : null;
-      const cols = p.slots.length;
+      const L = p.cfg.slot, cols = p.slots.length;
+      const multi = p.name.includes(" & ") ? p.name.split(" & ")[0] : null;
+      const rowHtml = (r) => {
+        const first = r.parts[0], here = first.group === p.name;
+        const prep = here ? `<td class="pl-prep">common area</td><td class="pl-prep">linen removal</td>` : `<td class="pl-away" colspan="2">at ${esc(shortB(first.group))}</td>`;
+        const tds = p.slots.map((sl) => {
+          const part = r.parts.find((pt) => sl.start + L > pt.start && sl.start < pt.end) || null;
+          if (!part) return `<td></td>`;
+          if (part.group !== p.name) return sl.start <= part.start && part.start < sl.start + L || (sl.start === p.slots[0].start && part.start <= sl.start)
+            ? `<td class="pl-away">${part.start > PLAN_START ? "→ " : ""}${esc(shortB(part.group))}</td>` : `<td class="pl-away"></td>`;
+          const cs = part.cells.filter((c) => c.start >= sl.start && c.start < sl.start + L);
+          if (!cs.length) return sl.start < part.start && part.start < sl.start + L ? `<td class="pl-away">walk</td>` : `<td></td>`;
+          return `<td class="pl-${cs[0].kind}">${esc(cs.map((c) => label(c, multi)).join(" · "))}${tags(cs)}</td>`;
+        }).join("");
+        const note = r.elsewhere.length ? ` <small class="muted">+ ${esc(r.elsewhere.map(shortB).join(", "))}</small>` : "";
+        return `<tr><th>Housekeeper ${r.id}${note}</th>${prep}${tds}</tr>`;
+      };
+      const mine = p.rows.filter((r) => r.parts[0].group === p.name).length;
       return `<section class="card pl-b"><div class="tablewrap"><table class="pl">
         <thead><tr><th class="pl-name">${esc(p.name)}<br><small>${esc(longDay(d.date))}</small></th><th>9–10</th><th>10:15–11</th>
-          <th colspan="${cols}" class="pl-goal">${p.cfg.max} checkouts · 1 TD per slot · 2 minis per slot · ${p.cfg.slot} min slots</th></tr>
-          <tr><th>CLEANERS:</th><th></th><th></th>${p.slots.map((s) => `<th>${s}</th>`).join("")}</tr></thead>
-        <tbody>${p.rows.map((r, i) => `<tr><th>Housekeeper ${i + 1}</th><td class="pl-prep">common area</td><td class="pl-prep">linen removal</td>
-            ${Array.from({ length: cols }, (_, k) => cell(r[k], multi)).join("")}</tr>`).join("")}
+          <th colspan="${cols}" class="pl-goal">${p.cfg.max} checkouts · 1 TD per slot · 2 minis per slot · ${L} min slots</th></tr>
+          <tr><th>CLEANERS:</th><th></th><th></th>${p.slots.map((s) => `<th>${s.label}</th>`).join("")}</tr></thead>
+        <tbody>${p.rows.map(rowHtml).join("")}
           <tr class="pl-sup"><th>SUPERVISOR</th><td colspan="${cols + 2}"><b>${esc(p.cfg.sup || "—")}</b></td></tr></tbody></table></div>
         <p class="muted small-note">${p.counts.co} checkouts${p.arrivals ? ` (${p.arrivals} with a guest arriving)` : ""} · ${p.counts.td} TD · ${p.counts.mini} minis · ${p.counts.empty} empty checks
-          → <b>${p.rows.length} housekeeper${p.rows.length === 1 ? "" : "s"}</b>, finishing ${p.finish.map(pmm).join(", ")}${p.cfg.usual ? ` · usually: ${esc(p.cfg.usual)}` : ""}</p></section>`;
+          → ${p.rows.length} housekeeper${p.rows.length === 1 ? "" : "s"} here${p.rows.length > mine ? ` (${p.rows.length - mine} coming from another building)` : ""}, finishing ${p.rows.map((r) => pmm(r.finish)).join(", ")}${p.cfg.usual ? ` · usually: ${esc(p.cfg.usual)}` : ""}</p></section>`;
     }).join("")}
-    <p class="muted small-note">Someone who finishes early can go to another building, as on the manual sheet. Apartment sizes (a 2-bed taking two slots) are not counted yet.</p>`;
+    <p class="muted small-note">Moving to another building takes ${MOVE_MIN} min. Apartment sizes (a 2-bed taking two slots) are not counted yet.</p>`;
 }
 const CODES_SHORT = { "Harbour View": "HV", "City Club": "CC" };
 // Beds24 room names often start with the building ("Albert 308", "WEX 522"): the sheet only needs the number

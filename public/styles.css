@@ -511,3 +511,4 @@ table.pl tr.pl-sup td { text-align: left; }
 .pl-new { background: #1f6fd1; color: #fff; border-radius: 3px; padding: 0 3px; font-size: 10px; }
 @media print { table.pl { font-size: 10px; } .pl-b { break-inside: avoid; } }
 main.wide { max-width: none; }
+.pl-away { background: #eef0f2; color: #555; font-style: italic; }
