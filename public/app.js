@@ -2075,6 +2075,39 @@ const rmIns = (j) => j.inspected || j.done;
 const stampTxt = (x, d) => `${esc(x.hm)}${x.day !== d ? " (next day)" : ""} · ${esc(x.by)}`;
 const longDay = (d) => new Date(d + "T12:00:00").toLocaleDateString("en-ZA", { weekday: "long", day: "numeric", month: "long" });
 
+// draft plan laid out like the manual planning sheet (see plan.js)
+function renderPlan(d) {
+  const plans = buildPlan(d.jobs, rooms.building);
+  if (!plans.length) return `<div class="empty">No rooms found in Beds24 for this day.</div>`;
+  const cell = (c, multi) => {
+    if (!c) return `<td></td>`;
+    const nm = (j) => (multi && j.building !== multi ? (CODES_SHORT[j.building] || j.building) + " " : "") + j.room;
+    const rs = c.rooms.map(nm).join(" ");
+    const txt = c.kind === "checkout" ? rs : c.kind === "change" ? rs + " TD" : (c.kind === "light" ? "M " : "E ") + rs;
+    const arr = c.rooms.some((j) => j.arriving) ? ` <span class="pl-arr" title="Guest arriving — ready by ${esc(d.checkIn)}">arr</span>` : "";
+    const nw = c.rooms.some((j) => j.added) ? ` <span class="pl-new" title="New after ${esc(d.cutoff)}">new</span>` : "";
+    return `<td class="pl-${c.kind}">${esc(txt)}${arr}${nw}</td>`;
+  };
+  return `<div class="warnline info noprint">A trial plan from Beds24, to check the room split and timing. Housekeepers are numbered — nobody is allocated or messaged.
+      Checkouts first (guest arriving = <span class="pl-arr">arr</span>, done first), then <b>TD</b> (stay-over linen change, 1 per slot), then <b>M</b> minis (2 per slot), then <b>E</b> empty-room checks (5 min each).</div>
+    <div class="pl-key noprint"><span class="pl-checkout">checkout</span><span class="pl-change">TD</span><span class="pl-light">mini</span><span class="pl-empty">empty check</span></div>
+    ${plans.map((p) => {
+      const multi = p.name.includes("&") ? p.rows.flat().flatMap((c) => c.rooms)[0]?.building : null;
+      const cols = p.slots.length;
+      return `<section class="card pl-b"><div class="tablewrap"><table class="pl">
+        <thead><tr><th class="pl-name">${esc(p.name)}<br><small>${esc(longDay(d.date))}</small></th><th>9–10</th><th>10:15–11</th>
+          <th colspan="${cols}" class="pl-goal">${p.cfg.max} checkouts · 1 TD per slot · 2 minis per slot · ${p.cfg.slot} min slots</th></tr>
+          <tr><th>CLEANERS:</th><th></th><th></th>${p.slots.map((s) => `<th>${s}</th>`).join("")}</tr></thead>
+        <tbody>${p.rows.map((r, i) => `<tr><th>Housekeeper ${i + 1}</th><td class="pl-prep">common area</td><td class="pl-prep">linen removal</td>
+            ${Array.from({ length: cols }, (_, k) => cell(r[k], multi)).join("")}</tr>`).join("")}
+          <tr class="pl-sup"><th>SUPERVISOR</th><td colspan="${cols + 2}"><b>${esc(p.cfg.sup || "—")}</b></td></tr></tbody></table></div>
+        <p class="muted small-note">${p.counts.co} checkouts${p.arrivals ? ` (${p.arrivals} with a guest arriving)` : ""} · ${p.counts.td} TD · ${p.counts.mini} minis · ${p.counts.empty} empty checks
+          → <b>${p.rows.length} housekeeper${p.rows.length === 1 ? "" : "s"}</b>, finishing ${p.finish.map(pmm).join(", ")}${p.cfg.usual ? ` · usually: ${esc(p.cfg.usual)}` : ""}</p></section>`;
+    }).join("")}
+    <p class="muted small-note">Someone who finishes early can go to another building, as on the manual sheet. Apartment sizes (a 2-bed taking two slots) are not counted yet.</p>`;
+}
+const CODES_SHORT = { "Harbour View": "HV", "City Club": "CC" };
+
 async function renderRooms(force) {
   const app = $("#app");
   clearInterval(rooms.timer);
@@ -2119,9 +2152,9 @@ async function renderRooms(force) {
       <button class="chip ${d.date === addDays(today, 1) ? "on" : ""}" data-day="${addDays(today, 1)}">Tomorrow</button>
       <input type="date" id="rmDate" class="t" value="${esc(d.date)}" style="max-width:160px">
       <select id="rmBld"><option value="">All buildings</option>${buildings.map((b) => `<option ${rooms.building === b ? "selected" : ""}>${esc(b)}</option>`).join("")}</select>
-      <button class="btn light small" id="rmView">${rooms.view === "list" ? "Report" : "Room list"}</button>
+      <span class="seg">${[["list", "Room list"], ["plan", "Plan (trial)"], ["report", "Report"]].map(([v, t]) => `<button class="chip ${rooms.view === v ? "on" : ""}" data-rmview="${v}">${t}</button>`).join("")}</span>
       <button class="btn light small" id="rmRefresh">Refresh</button><button class="btn light small" id="rmPrint">Print</button></div>
-    <div class="rep-head"><h2 style="margin:0">${rooms.view === "list" ? "Rooms" : "Rooms report"} · ${esc(longDay(d.date))}${rooms.building ? " · " + esc(rooms.building) : ""}</h2></div>
+    <div class="rep-head"><h2 style="margin:0">${rooms.view === "list" ? "Rooms" : rooms.view === "plan" ? "Housekeeper plan (trial)" : "Rooms report"} · ${esc(longDay(d.date))}${rooms.building ? " · " + esc(rooms.building) : ""}</h2></div>
     ${d.warning ? `<div class="warnline red">${esc(d.warning)}</div>` : ""}
     ${d.untracked ? `<div class="warnline info">This day was before room lists were kept — shown from Beds24 as it is now, nothing ticked off.</div>` : d.provisional ? `<div class="warnline amber"><b>Not fixed yet.</b> This list is fixed at ${esc(d.cutoff)} on ${esc(longDay(addDays(d.date, -1)))}. Until then it follows Beds24 as bookings change.</div>`
       : `<div class="warnline info">List fixed at ${esc(hm(d.frozenAt))} on ${esc(longDay(new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Johannesburg" }).format(new Date(d.frozenAt))))}. Beds24 changes after that are marked <b>New</b> or <b>Not needed any more</b>.</div>`}
@@ -2130,7 +2163,9 @@ async function renderRooms(force) {
     ${d.sunday ? `<div class="warnline info">Sunday: no linen changes — they are done on the Saturday.</div>` : ""}
     ${d.saturday ? `<div class="warnline info">Saturday: includes linen changes brought forward from Sunday.</div>` : ""}`;
 
-  if (rooms.view === "report") {
+  if (rooms.view === "plan") {
+    app.innerHTML = head + renderPlan(d);
+  } else if (rooms.view === "report") {
     const per = buildings.filter((b) => !rooms.building || b === rooms.building).map((b) => {
       const js = live.filter((j) => j.building === b), dn = js.filter((j) => rmSt(j) === "inspected");
       return { b, n: js.length, done: dn.length, wait: js.filter((j) => rmSt(j) === "cleaned").length, left: js.length - dn.length, last: dn.length ? Math.max(...dn.map((j) => rmIns(j).at)) : null,
@@ -2172,7 +2207,7 @@ async function renderRooms(force) {
   document.querySelectorAll("[data-day]").forEach((b) => (b.onclick = () => { rooms.date = b.dataset.day; renderRooms(); window.scrollTo(0, 0); }));
   $("#rmDate").onchange = (e) => { rooms.date = e.target.value || today; renderRooms(); };
   $("#rmBld").onchange = (e) => { rooms.building = e.target.value; renderRooms(); };
-  $("#rmView").onclick = () => { rooms.view = rooms.view === "list" ? "report" : "list"; renderRooms(); };
+  document.querySelectorAll("[data-rmview]").forEach((b) => (b.onclick = () => { rooms.view = b.dataset.rmview; renderRooms(); }));
   $("#rmRefresh").onclick = () => renderRooms(true);
   $("#rmPrint").onclick = () => window.print();
   wireRoomSteps(d, () => renderRooms());
