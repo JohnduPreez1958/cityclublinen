@@ -4,7 +4,8 @@
 //
 // How the work is shared out (John, Dec 2026):
 //  - as few housekeepers as possible, each with a full day (11:00–17:00 after prep and linen removal)
-//  - everyone in a building gets checkouts first (arrival rooms first), then TD (stay-over linen change), then minis, then empty checks
+//  - everyone in a building gets checkouts first (arrival rooms first), then TD (stay-over linen change) shared evenly, then minis
+//  - empty rooms go on the supervisor's line (she checks them)
 //  - someone without a full day in her building is combined with another building early in the day — never sent elsewhere late
 
 // slot = minutes for one checkout or one linen change (TD); max = checkouts per housekeeper;
@@ -66,27 +67,32 @@ function planGroup(name, jobs) {
   const empty = live.filter((j) => j.kind === "empty").sort(roomSort);
   const cell = (kind, rooms, min) => ({ kind, rooms, min, group: name });
   const coCells = co.map((j) => cell("checkout", [j], L * bedrooms(j)));
-  const rest = [
-    ...td.map((j) => cell("change", [j], L * bedrooms(j))),
-    ...chunk(mini, MINIS_PER_SLOT).map((r) => cell("light", r, L)),
-    ...chunk(empty, Math.max(1, Math.floor(L / EMPTY_MIN))).map((r) => cell("empty", r, r.length * EMPTY_MIN)),
-  ];
-  const total = [...coCells, ...rest].reduce((a, c) => a + c.min, 0);
-  if (!total) return null;
+  const tdCells = td.map((j) => cell("change", [j], L * bedrooms(j)));
+  const miniCells = chunk(mini, MINIS_PER_SLOT).map((r) => cell("light", r, L));
+  // empty rooms are checked by the supervisor, not given to a cleaner
+  const total = [...coCells, ...tdCells, ...miniCells].reduce((a, c) => a + c.min, 0);
+  if (!total) return empty.length ? { name, cfg, rows: [], empties: empty } : null;
   // fewest people that can do it all in a day, and no more checkouts each than the building allows
   let n = Math.max(1, Math.ceil(co.length / cfg.max), Math.ceil(total / DAY));
   for (;; n++) {
     const rows = Array.from({ length: n }, () => ({ cells: [], load: 0 }));
     // checkouts shared round the team by time, so everyone starts on checkouts (arrival rooms first)
     coCells.forEach((c) => { const r = rows.reduce((a, b) => (b.load < a.load ? b : a)); r.cells.push(c); r.load += c.min; });
-    // then TD, minis and empty checks: fill one person's day before starting the next
     let ok = true;
-    for (const c of rest) {
+    // then TD shared evenly: each one to whoever has the fewest TDs so far (then the least work)
+    for (const c of tdCells) {
+      const fits = rows.filter((x) => x.load + c.min <= DAY);
+      if (!fits.length) { ok = false; break; }
+      const r = fits.reduce((a, b) => ((b.td || 0) < (a.td || 0) || ((b.td || 0) === (a.td || 0) && b.load < a.load) ? b : a));
+      r.cells.push(c); r.load += c.min; r.td = (r.td || 0) + 1;
+    }
+    // then minis: fill one person's day before starting the next
+    for (const c of ok ? miniCells : []) {
       const r = rows.find((x) => x.load + c.min <= DAY);
       if (!r) { ok = false; break; }
       r.cells.push(c); r.load += c.min;
     }
-    if (ok || n > 40) return { name, cfg, rows };
+    if (ok || n > 40) return { name, cfg, rows, empties: empty };
   }
 }
 
@@ -146,8 +152,8 @@ function buildPlan(jobs) {
     const live = p.rows.flatMap((r) => r.cells).flatMap((c) => c.rooms.map((j) => [c.kind, j]));
     const cnt = (k) => live.filter(([kind]) => kind === k).length;
     const big = [...new Set(live.filter(([k, j]) => (k === "checkout" || k === "change") && bedrooms(j) > 1).map(([, j]) => j))].map((j) => ({ j, beds: bedrooms(j) }));
-    return { name: p.name, cfg: p.cfg, slots, rows, big,
-      counts: { co: cnt("checkout"), td: cnt("change"), mini: cnt("light"), empty: cnt("empty") },
+    return { name: p.name, cfg: p.cfg, slots, rows, big, empties: p.empties || [],
+      counts: { co: cnt("checkout"), td: cnt("change"), mini: cnt("light"), empty: (p.empties || []).length },
       arrivals: live.filter(([k, j]) => k === "checkout" && j.arriving).length };
   });
 }

@@ -2091,9 +2091,9 @@ function renderPlan(d) {
     + (cs.some((c) => c.rooms.some((j) => j.added)) ? ` <span class="pl-new" title="New after ${esc(d.cutoff)}">new</span>` : "");
   const total = all.reduce((a, p) => a + p.rows.filter((r) => r.parts[0].group === p.name).length, 0);
   return `<div class="warnline info noprint">A trial plan from Beds24, to check the room split and timing. Housekeepers are numbered — nobody is allocated or messaged.
-      Each person gets checkouts first (guest arriving = <span class="pl-arr">arr</span>, done first), then <b>TD</b>, then <b>M</b> minis (2 per slot), then <b>E</b> empty checks.
+      Each person gets checkouts first (guest arriving = <span class="pl-arr">arr</span>, done first), then <b>TD</b> (shared evenly), then <b>M</b> minis (2 per slot). Empty rooms are on the <b>supervisor's</b> line.
       Someone without a full day in one building is combined with another building, moving no later than 14:30. <b>${total} housekeepers</b> in all.</div>
-    <div class="pl-key noprint"><span class="pl-checkout">checkout</span><span class="pl-change">TD</span><span class="pl-light">mini</span><span class="pl-empty">empty check</span><span class="pl-away">other building</span></div>
+    <div class="pl-key noprint"><span class="pl-checkout">checkout</span><span class="pl-change">TD</span><span class="pl-light">mini</span><span class="pl-empty">empty rooms (supervisor)</span><span class="pl-away">other building</span></div>
     ${plans.map((p) => {
       const L = p.cfg.slot, cols = p.slots.length;
       const multi = p.name.includes(" & ") ? p.name.split(" & ")[0] : null;
@@ -2124,8 +2124,9 @@ function renderPlan(d) {
           <th colspan="${cols}" class="pl-goal">${p.cfg.max} checkouts · 1 TD per slot · 2 minis per slot · ${L} min slots</th></tr>
           <tr><th>CLEANERS:</th><th></th><th></th>${p.slots.map((s) => `<th>${s.label}</th>`).join("")}</tr></thead>
         <tbody>${p.rows.map(rowHtml).join("")}
-          <tr class="pl-sup"><th>SUPERVISOR</th><td colspan="${cols + 2}"><b>${esc(p.cfg.sup || "—")}</b></td></tr></tbody></table></div>
-        <p class="muted small-note">${p.counts.co} checkouts${p.arrivals ? ` (${p.arrivals} with a guest arriving)` : ""} · ${p.counts.td} TD · ${p.counts.mini} minis · ${p.counts.empty} empty checks
+          <tr class="pl-sup"><th>SUPERVISOR</th><td colspan="2"><b>${esc(p.cfg.sup || "—")}</b></td>
+            <td colspan="${cols}" class="${p.empties.length ? "pl-empty" : ""}">${p.empties.length ? `Empty rooms to check: ${esc(p.empties.map(shortRoom).join(", "))}${tags(p.empties.map((j) => ({ rooms: [j] })))}` : ""}</td></tr></tbody></table></div>
+        <p class="muted small-note">${p.counts.co} checkouts${p.arrivals ? ` (${p.arrivals} with a guest arriving)` : ""} · ${p.counts.td} TD · ${p.counts.mini} minis · ${p.counts.empty} empty rooms
           ${p.big.length ? `<br>2-bed (2 slots): ${esc(p.big.map(({ j, beds }) => shortRoom(j) + (beds > 2 ? ` (${beds} bed)` : "")).join(", "))}` : ""}
           → ${p.rows.length} housekeeper${p.rows.length === 1 ? "" : "s"} here${p.rows.length > mine ? ` (${p.rows.length - mine} coming from another building)` : ""}, finishing ${p.rows.map((r) => pmm(r.finish)).join(", ")}${p.cfg.usual ? ` · usually: ${esc(p.cfg.usual)}` : ""}</p></section>`;
     }).join("")}
