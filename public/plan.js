@@ -15,8 +15,8 @@ let PLAN_BUILDINGS = {
   "Albert":              { slot: 35, max: 6, sup: "Shelter & Cecilia", usual: "Solange, Lidia, Love, Olga, Lee Martha" },
   "Wex":                 { slot: 45, max: 5, sup: "Sindy & Oscar", usual: "Miss, Esperance, Rachel, Tatiana, Chance" },
   "Riverlands":          { slot: 45, max: 5, sup: "Sindy & Oscar", usual: "Jeansy" },
-  "City Club":           { slot: 30, max: 7, sup: "Shanaaz", usual: "Nathalie, Carmen", group: "City Club & Harbour View" },
-  "Harbour View":        { slot: 30, max: 7, sup: "Shanaaz", group: "City Club & Harbour View" },
+  "City Club":           { slot: 30, max: 7, mini: 10, sup: "Shanaaz", usual: "Nathalie, Carmen", group: "City Club & Harbour View" },
+  "Harbour View":        { slot: 30, max: 7, mini: 10, sup: "Shanaaz", group: "City Club & Harbour View" },
   "City Club Signature": { slot: 30, max: 7, sup: "Shanaaz", usual: "Dalia" },
   "Hotel Bruxelles":     { slot: 45, max: 6, sup: "", usual: "Neema" },
   "Port View":           { slot: 35, max: 6, sup: "Meriam/Heather", usual: "Neema" },
@@ -46,7 +46,7 @@ function bedrooms(j) {
 const PLAN_START = 11 * 60, PLAN_END = 17 * 60; // checkouts from 11:00 (after linen removal 10:15–11:00); day ends 17:00
 const DAY = PLAN_END - PLAN_START;
 const EMPTY_MIN = 5;          // checking an empty room, walking included
-const MINIS_PER_SLOT = 2;
+const MINI_MIN = 15;  // minutes for a mini clean unless the building says otherwise (City Club 10)
 // which buildings are close (John, Dec 2026): Albert and Wex are next door; Port View and the Braemars are close;
 // City Club, Reserve, York, Plein, Milner and Argyle are close and can be linked to Albert/Wex if required;
 // Riverlands is about 4 km away, and Port View/Braemar 4 km the opposite way: each linked to the main group
@@ -67,7 +67,7 @@ function setPlanBuildings(list) {
   PLAN_BUILDINGS = {}; PLAN_AREA = {};
   for (const b of on) {
     const g = group(b);
-    PLAN_BUILDINGS[b.name] = { slot: +b.slot || 35, max: +b.max || 6, sup: b.sup || "", usual: b.usual || "", ...(g !== b.name ? { group: g } : {}) };
+    PLAN_BUILDINGS[b.name] = { slot: +b.slot || 35, max: +b.max || 6, mini: +b.mini || MINI_MIN, sup: b.sup || "", usual: b.usual || "", ...(g !== b.name ? { group: g } : {}) };
     PLAN_AREA[g] = b.area || "FAR";
   }
 }
@@ -107,7 +107,9 @@ function planGroup(name, jobs) {
   const cell = (kind, rooms, min) => ({ kind, rooms, min, group: name });
   const coCells = co.map((j) => cell("checkout", [j], L * bedrooms(j)));
   const tdCells = td.map((j) => cell("change", [j], L * bedrooms(j)));
-  const miniCells = chunk(mini, MINIS_PER_SLOT).map((r) => cell("light", r, L));
+  // minis: as many as fit in one slot (e.g. 2 × 15 min in a 35-min slot, 3 × 10 min at City Club)
+  const mm = cfg.mini || MINI_MIN, perSlot = Math.max(1, Math.floor(L / mm));
+  const miniCells = chunk(mini, perSlot).map((r) => cell("light", r, r.length * mm));
   // empty rooms are checked by the supervisor, not given to a cleaner
   const total = [...coCells, ...tdCells, ...miniCells].reduce((a, c) => a + c.min, 0);
   if (!total) return empty.length ? { name, cfg, rows: [], empties: empty } : null;
