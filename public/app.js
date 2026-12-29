@@ -1293,6 +1293,7 @@ function renderBuildingSetup(box) {
         <div class="setrow small-note">
           <label>Checkouts per housekeeper<input class="t" type="number" min="1" max="15" data-bmx="${i}" value="${esc(b.max || 6)}" style="max-width:70px"></label>
           <label>Minutes per checkout<input class="t" type="number" min="10" max="120" step="5" data-bsl="${i}" value="${esc(b.slot || 35)}" style="max-width:70px"></label>
+          <label>Minutes per mini<input class="t" type="number" min="5" max="60" step="5" data-bmi="${i}" value="${esc(b.mini || 15)}" style="max-width:70px"></label>
           <label>Area<select class="t" data-bar="${i}">${Object.entries(areas).map(([k, v]) => `<option value="${k}" ${b.area === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
           <label>Planned together with<select class="t" data-bw="${i}"><option value="">—</option>${list.filter((x, j) => j !== i && x.name).map((x) => `<option ${b.with === x.name ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
         </div>
@@ -1308,10 +1309,10 @@ function renderBuildingSetup(box) {
     const sync = () => {
       const set = (attr, key, f = (x) => x.value) => box.querySelectorAll(`[${attr}]`).forEach((x) => (list[+x.getAttribute(attr)][key] = f(x)));
       set("data-bn", "name"); set("data-bc", "code"); set("data-ba", "active", (x) => x.checked); set("data-bmx", "max", (x) => +x.value);
-      set("data-bsl", "slot", (x) => +x.value); set("data-bar", "area"); set("data-bw", "with"); set("data-bsu", "sup"); set("data-bu", "usual");
+      set("data-bsl", "slot", (x) => +x.value); set("data-bmi", "mini", (x) => +x.value); set("data-bar", "area"); set("data-bw", "with"); set("data-bsu", "sup"); set("data-bu", "usual");
     };
     box.querySelectorAll("[data-ba]").forEach((x) => (x.onchange = () => { sync(); draw(); }));
-    $("#bAdd").onclick = () => { sync(); list.push({ name: "", code: "", active: true, max: 6, slot: 35, area: "CC", with: "", sup: "", usual: "" }); draw(); };
+    $("#bAdd").onclick = () => { sync(); list.push({ name: "", code: "", active: true, max: 6, slot: 35, mini: 15, area: "CC", with: "", sup: "", usual: "" }); draw(); };
     $("#bSave").onclick = async () => {
       sync();
       try {
@@ -2139,7 +2140,7 @@ function renderPlan(d) {
     + (cs.some((c) => c.rooms.some((j) => j.added)) ? ` <span class="pl-new" title="New after ${esc(d.cutoff)}">new</span>` : "");
   const total = all.reduce((a, p) => a + p.rows.filter((r) => r.parts[0].group === p.name).length, 0);
   return `<div class="warnline info noprint">A trial plan from Beds24, to check the room split and timing. Housekeepers are numbered — nobody is allocated or messaged.
-      Each person gets checkouts first (guest arriving = <span class="pl-arr">arr</span>, done first), then <b>TD</b> (shared evenly), then <b>M</b> minis (2 per slot). Empty rooms are on the <b>supervisor's</b> line.
+      Each person gets checkouts first (guest arriving = <span class="pl-arr">arr</span>, done first), then <b>TD</b> (shared evenly), then <b>M</b> minis (15 min each, 10 at City Club — as set per building). Empty rooms are on the <b>supervisor's</b> line.
       Someone without a full day in one building is combined with another building, moving no later than 14:30. <b>${total} housekeepers</b> in all.</div>
     <div class="pl-key noprint"><span class="pl-checkout">checkout</span><span class="pl-change">TD</span><span class="pl-light">mini</span><span class="pl-empty">empty rooms (supervisor)</span><span class="pl-away">other building</span></div>
     ${plans.map((p) => {
@@ -2170,7 +2171,7 @@ function renderPlan(d) {
       const mine = p.rows.filter((r) => r.parts[0].group === p.name).length;
       return `<section class="card pl-b"><div class="tablewrap"><table class="pl">
         <thead><tr><th class="pl-name">${esc(p.name)}<br><small>${esc(longDay(d.date))}</small></th><th>9–10</th><th>10:15–11</th>
-          <th colspan="${cols}" class="pl-goal">${p.cfg.max} checkouts · 1 TD per slot · 2 minis per slot · ${L} min slots</th></tr>
+          <th colspan="${cols}" class="pl-goal">${p.cfg.max} checkouts · 1 TD per slot · minis ${p.cfg.mini || 15} min · ${L} min slots</th></tr>
           <tr><th>CLEANERS:</th><th></th><th></th>${p.slots.map((s) => `<th>${s.label}</th>`).join("")}</tr></thead>
         <tbody>${p.rows.map(rowHtml).join("")}
           <tr class="pl-sup"><th>SUPERVISOR</th><td colspan="2"><b>${esc(p.cfg.sup || "—")}</b></td>
