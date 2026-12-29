@@ -1289,6 +1289,7 @@ const PS_TIERS = [["perm", "Permanent"], ["semi", "Semi-permanent"], ["extra", "
 // every second week: the first day off of each group (the list repeats every 14 days)
 const PS_ALT = [["", "—"], ["2026-12-06", "Sunday group 1 (off 3, 17, 31 Jan…)"], ["2026-12-13", "Sunday group 2 (off 10, 24 Jan…)"],
   ["2026-12-05", "Saturday group 1 (off 2, 16, 30 Jan…)"], ["2026-12-12", "Saturday group 2 (off 9, 23 Jan…)"]];
+const PS_WORK = ["Laundry", "Maintenance", "Supervisor", "Public areas"];
 const psShort = (d) => new Date(d + "T12:00:00").toLocaleDateString("en-ZA", { day: "numeric", month: "short" });
 async function renderPlanStaff(box) {
   let list;
@@ -1297,7 +1298,9 @@ async function renderPlanStaff(box) {
   const blds = linen.cfg.buildings || [];
   let open = null, dirty = false;
   const today = linen.cfg.today;
-  const leaveTxt = (s) => (s.leave || []).filter((l) => l.to >= today).map((l) => `${psShort(l.from)}–${psShort(l.to)}`).join(", ");
+  const leaveTxt = (s) => (s.leave || []).filter((l) => l.to >= today && !l.work).map((l) => `${psShort(l.from)}–${psShort(l.to)}`).join(", ");
+  const workTxt = (s) => [s.otherWork ? `${s.otherWork}${s.hkDays ? " (housekeeping " + s.hkDays.map((d) => PS_DAYS[d].slice(0, 3)).join("/") + ")" : ""}` : "",
+    ...(s.leave || []).filter((l) => l.to >= today && l.work).map((l) => `${l.work} ${psShort(l.from)}–${psShort(l.to)}`)].filter(Boolean).join(", ");
   const bTxt = (s) => (s.buildings.length >= blds.length - 1 ? "all buildings" : s.buildings.join(", ") || "no building ticked");
   const draw = () => {
     box.innerHTML = `${list.length ? "" : `<div class="warnline amber"><b>No housekeepers loaded yet.</b> Tap <b>Upload updated list</b> and choose your Permanent list, then the Semi-permanent and the Extra lists (one at a time). Until then the plan shows Housekeeper 1, 2, 3…</div>`}
@@ -1308,7 +1311,7 @@ async function renderPlanStaff(box) {
         + list.map((s, i) => [s, i]).filter(([s]) => s.tier === t).map(([s, i]) => `<div class="ps-row ${s.active ? "" : "off"}">
           <span class="nm">${esc(s.name)}</span>
           <span class="sm">${s.offDay !== null ? "Off " + PS_DAYS[s.offDay] : t === "extra" ? "" : "<b>no off day</b>"}${s.altOff ? " · " + esc((PS_ALT.find((a) => a[0] === s.altOff) || [, "every 2nd " + PS_DAYS[new Date(s.altOff + "T12:00:00").getDay()]])[1].replace(/ \(.*/, "")) : ""}${s.onlyDays ? " · only " + s.onlyDays.map((d) => PS_DAYS[d].slice(0, 3)).join("/") : ""}
-            ${leaveTxt(s) ? ` · <b>leave ${esc(leaveTxt(s))}</b>` : ""}<br>${esc(bTxt(s))}${s.notAt.length ? " · not at " + esc(s.notAt.join(", ")) : ""}</span>
+            ${leaveTxt(s) ? ` · <b>leave ${esc(leaveTxt(s))}</b>` : ""}${workTxt(s) ? ` · <b>${esc(workTxt(s))}</b>` : ""}<br>${(s.prefer || []).length ? `prefers <b>${esc(s.prefer.join(", "))}</b> · ` : ""}${esc(bTxt(s))}${s.notAt.length ? " · not at " + esc(s.notAt.join(", ")) : ""}</span>
           <button class="btn light small" data-pse="${i}">${open === i ? "Close" : "Edit / leave"}</button></div>${open === i ? editHtml(s, i) : ""}`).join("")).join("")}
       <p id="psErr" style="color:var(--red);min-height:1.2em"></p>
       <button class="btn gold block" id="psSave" ${dirty ? "" : "disabled"}>Save housekeepers for the plan</button>`;
@@ -1316,12 +1319,13 @@ async function renderPlanStaff(box) {
     box.querySelectorAll("[data-psladd]").forEach((b) => (b.onclick = () => {
       sync(); const f = $("#psLf").value, t = $("#psLt").value || f;
       if (!f) return toast("Choose the first day of leave"); if (t < f) return toast("The last day is before the first day");
-      if (list[open].leave.some((l) => l.from === f && l.to === t)) return toast("That leave is already there");
-      list[open].leave.push({ from: f, to: t }); list[open].leave.sort((a, b) => a.from.localeCompare(b.from)); dirty = true; draw();
+      const work = ($("#psLw").value || "").trim();
+      if (list[open].leave.some((l) => l.from === f && l.to === t && (l.work || "") === work)) return toast("That is already there");
+      list[open].leave.push({ from: f, to: t, ...(work ? { work } : {}) }); list[open].leave.sort((a, b) => a.from.localeCompare(b.from)); dirty = true; draw();
     }));
     box.querySelectorAll("[data-psldel]").forEach((b) => (b.onclick = () => { sync(); list[open].leave.splice(+b.dataset.psldel, 1); dirty = true; draw(); }));
-    box.querySelectorAll("input,select").forEach((x) => x.addEventListener("change", () => { if (x.id !== "psFile" && x.id !== "psLf" && x.id !== "psLt") { dirty = true; $("#psSave").disabled = false; } }));
-    $("#psAdd").onclick = () => { sync(); list.push({ id: "", name: "", place: "", tier: "extra", buildings: [], notAt: [], offDay: null, altOff: null, onlyDays: null, leave: [], phone: "", note: "", active: true }); open = list.length - 1; dirty = true; draw(); };
+    box.querySelectorAll("input,select").forEach((x) => x.addEventListener("change", () => { if (x.id !== "psFile" && x.id !== "psLf" && x.id !== "psLt" && x.id !== "psLw") { dirty = true; $("#psSave").disabled = false; } }));
+    $("#psAdd").onclick = () => { sync(); list.push({ id: "", name: "", place: "", tier: "extra", buildings: [], notAt: [], offDay: null, altOff: null, onlyDays: null, leave: [], prefer: [], otherWork: null, hkDays: null, phone: "", note: "", active: true }); open = list.length - 1; dirty = true; draw(); };
     $("#psSave").onclick = async () => {
       sync();
       try { list = (await api("hkstaff", { method: "POST", body: { list } })).list; dirty = false; open = null; toast("Housekeepers for the plan saved"); draw(); }
@@ -1341,8 +1345,14 @@ async function renderPlanStaff(box) {
         <label style="flex:2">Also off every second week<select class="t" id="psAlt">${alts.map(([v, t]) => `<option value="${v}" ${(s.altOff || "") === v ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label></div>
       <label>Only available on (leave all empty if any day)</label><div class="ps-checks">${PS_DAYS.map((d, n) => `<label><input type="checkbox" data-psday="${n}" ${(s.onlyDays || []).includes(n) ? "checked" : ""}> ${d.slice(0, 3)}</label>`).join("")}</div>
       <label><b>Leave</b></label>
-      ${(s.leave || []).map((l, n) => `<div class="ps-leave">${psShort(l.from)} – ${psShort(l.to)}${l.to < today ? ' <small class="muted">(past)</small>' : ""} <button class="btn light small" data-psldel="${n}">Remove</button></div>`).join("") || `<p class="muted small-note" style="margin:2px 0">No leave entered.</p>`}
-      <div class="ps-leave">From <input type="date" class="t" id="psLf" style="max-width:160px"> to <input type="date" class="t" id="psLt" style="max-width:160px"> <button class="btn small" data-psladd="1">Add leave</button></div>
+      ${(s.leave || []).map((l, n) => `<div class="ps-leave">${l.work ? `<b>${esc(l.work)}</b> ` : "Leave "}${psShort(l.from)} – ${psShort(l.to)}${l.to < today ? ' <small class="muted">(past)</small>' : ""} <button class="btn light small" data-psldel="${n}">Remove</button></div>`).join("") || `<p class="muted small-note" style="margin:2px 0">No leave entered.</p>`}
+      <div class="ps-leave"><select class="t" id="psLw" style="max-width:150px"><option value="">Leave</option>${PS_WORK.map((w) => `<option>${w}</option>`).join("")}</select>
+        from <input type="date" class="t" id="psLf" style="max-width:160px"> to <input type="date" class="t" id="psLt" style="max-width:160px"> <button class="btn small" data-psladd="1">Add</button></div>
+      <p class="muted small-note" style="margin:2px 0 8px">Leave = not at work. Laundry, Maintenance… = at work but not on the housekeeping plan those days (still signs in as usual).</p>
+      <label><b>Other work</b> (moved out of housekeeping)</label>
+      <div class="setrow"><label style="flex:1"><input class="t" id="psOw" list="psOwList" value="${esc(s.otherWork || "")}" placeholder="— housekeeping only —" maxlength="30"><datalist id="psOwList">${PS_WORK.map((w) => `<option value="${w}">`).join("")}</datalist></label></div>
+      <label>…but does housekeeping on</label><div class="ps-checks">${PS_DAYS.map((d, n) => `<label><input type="checkbox" data-pshk="${n}" ${(s.hkDays || []).includes(n) ? "checked" : ""}> ${d.slice(0, 3)}</label>`).join("")}</div>
+      <label><b>Preferred buildings</b> (used there first; still sent anywhere if needed)</label>${checks("p", "prefer")}
       <label>May work in</label>${checks("b", "buildings")}
       <label>Never at</label>${checks("n", "notAt")}
       <div class="setrow"><label style="flex:1">Lives in<input class="t" id="psPlace" value="${esc(s.place || "")}" maxlength="40"></label>
@@ -1357,6 +1367,9 @@ async function renderPlanStaff(box) {
     const od = [...box.querySelectorAll("[data-psday]:checked")].map((x) => +x.dataset.psday); s.onlyDays = od.length ? od : null;
     s.buildings = [...box.querySelectorAll("[data-psb]:checked")].map((x) => x.dataset.psb);
     s.notAt = [...box.querySelectorAll("[data-psn]:checked")].map((x) => x.dataset.psn);
+    s.prefer = [...box.querySelectorAll("[data-psp]:checked")].map((x) => x.dataset.psp);
+    s.otherWork = $("#psOw").value.trim() || null;
+    const hk = [...box.querySelectorAll("[data-pshk]:checked")].map((x) => +x.dataset.pshk); s.hkDays = hk.length ? hk : null;
     s.place = $("#psPlace").value.trim(); s.phone = $("#psPhone").value.trim(); s.note = $("#psNote").value.trim();
   };
   // upload the same kind of Excel list as before (Housekeeper / Property / Comments / Off days / Leave days / Contact Number)
@@ -1373,7 +1386,7 @@ async function renderPlanStaff(box) {
         const h = rows.findIndex((r) => r.some((c) => /^\s*off days\s*$/i.test(c)));
         if (h < 0) continue;
         const col = (re) => rows[h].findIndex((c) => re.test(String(c)));
-        const cS = col(/sundays? off/i), cW = col(/every second/i), cG = col(/^\s*group\s*$/i), cP = col(/property/i), cC = col(/comment/i), cO = col(/^\s*off days\s*$/i), cL = col(/leave/i), cT = col(/contact|phone/i);
+        const cS = col(/sundays? off/i), cW = col(/every second/i), cG = col(/^\s*group\s*$/i), cPr = col(/prefer/i), cOw = col(/other work/i), cHd = col(/housekeeping days/i), cP = col(/property/i), cC = col(/comment/i), cO = col(/^\s*off days\s*$/i), cL = col(/leave/i), cT = col(/contact|phone/i);
         const head = String(rows[h][0] || name);
         const sheetTier = /semi/i.test(head) ? "semi" : /perm/i.test(head) ? "perm" : "extra";
         for (const r of rows.slice(h + 1)) {
@@ -1384,6 +1397,9 @@ async function renderPlanStaff(box) {
           const off = PS_DAYS.findIndex((d) => d.toLowerCase() === String(r[cO] || "").trim().toLowerCase());
           const lv = psLeave(String(cL >= 0 ? r[cL] : ""));
           const phone = cT >= 0 ? String(r[cT] || "").replace(/[^\d ]/g, "").trim() : "";
+          const prefer = cPr >= 0 ? psBlds(String(r[cPr] || ""), blds) : null;
+          const ow = cOw >= 0 ? String(r[cOw] || "").trim() || null : undefined;
+          const hkd = cHd >= 0 ? psDays(String(r[cHd] || "")) : undefined;
           const altTxt = cW >= 0 ? String(r[cW] || "").trim() : "";
           const alt = altTxt ? ((PS_ALT.find((a) => a[0] && a[1].toLowerCase().startsWith(altTxt.toLowerCase())) || [null])[0]) : cS >= 0 ? psAlt(r[cS]) : null;
           // same full name; or the same first name when only one person has it and she is in the same group (so "Natasha 2" stays apart)
@@ -1392,7 +1408,7 @@ async function renderPlanStaff(box) {
           if (!s) {
             const note = cC >= 0 ? String(r[cC] || "") : "";
             s = { id: "", name: nm.trim(), place: place.trim(), tier, buildings: psBlds(String(cP >= 0 ? r[cP] : ""), blds), notAt: /argyle/i.test(note) ? ["Argyle"] : /not.*bruxelles/i.test(note) ? ["Hotel Bruxelles"] : [],
-              offDay: off >= 0 ? off : null, altOff: alt, onlyDays: psOnly(note), leave: lv, phone, note, active: true };
+              offDay: off >= 0 ? off : null, altOff: alt, onlyDays: psOnly(note), leave: lv, prefer: prefer || [], otherWork: ow || null, hkDays: ow ? hkd || null : null, phone, note, active: true };
             for (const bi of linen.cfg.buildingInfo || []) // also where she usually works (Settings → Buildings), e.g. Port View
               if (String(bi.usual || "").split(",").some((u) => u.trim().toLowerCase() === s.name.toLowerCase()) && !s.buildings.includes(bi.name) && !s.notAt.includes(bi.name)) s.buildings.push(bi.name);
             s.buildings = s.buildings.filter((b) => !s.notAt.includes(b));
@@ -1401,6 +1417,9 @@ async function renderPlanStaff(box) {
           }
           if (cG >= 0 && g && s.tier !== tier) { changes.push(`${esc(s.name)}: group → <b>${PS_TIERS.find((t) => t[0] === tier)[1]}</b>`); s.tier = tier; }
           if (cW >= 0 && !altTxt && s.altOff) { changes.push(`${esc(s.name)}: no every-second-week day off any more`); s.altOff = null; }
+          if (prefer && prefer.join() !== (s.prefer || []).join()) { changes.push(`${esc(s.name)}: preferred buildings → <b>${esc(prefer.join(", ") || "none")}</b>`); s.prefer = prefer; }
+          if (ow !== undefined && (ow || null) !== (s.otherWork || null)) { changes.push(`${esc(s.name)}: other work → <b>${esc(ow || "housekeeping only")}</b>`); s.otherWork = ow; }
+          if (hkd !== undefined && s.otherWork && JSON.stringify(hkd || null) !== JSON.stringify(s.hkDays || null)) { changes.push(`${esc(s.name)}: housekeeping days → <b>${hkd ? hkd.map((d) => PS_DAYS[d].slice(0, 3)).join("/") : "none"}</b>`); s.hkDays = hkd; }
           if (alt && s.altOff !== alt) { changes.push(`${esc(s.name)}: every-second-week day off → <b>${esc((PS_ALT.find((a) => a[0] === alt) || [, psShort(alt)])[1])}</b>`); s.altOff = alt; }
           if (off >= 0 && s.offDay !== off) { changes.push(`${esc(s.name)}: day off ${s.offDay === null ? "none" : PS_DAYS[s.offDay]} → <b>${PS_DAYS[off]}</b>`); s.offDay = off; }
           for (const l of lv) if (!s.leave.some((x) => x.from === l.from && x.to === l.to)) { changes.push(`${esc(s.name)}: <b>leave ${psShort(l.from)} – ${psShort(l.to)}</b> added`); s.leave.push(l); }
@@ -1448,6 +1467,12 @@ function psAlt(v) {
   return null;
 }
 // "only Sundays", "Available on Tues/Wed/Sat/Sun" → days she can work
+// "Thu/Fri", "Monday, Tuesday" → [4, 5]
+function psDays(t) {
+  const words = String(t || "").toLowerCase().split(/[^a-z]+/).filter((w) => w.length >= 3);
+  const out = PS_DAYS.map((d, i) => (words.some((w) => d.toLowerCase().startsWith(w.slice(0, 3))) ? i : -1)).filter((i) => i >= 0);
+  return out.length ? out : null;
+}
 function psOnly(note) {
   const n = String(note || "").toLowerCase(), m = n.match(/only (\w+)|available on ([a-z\/ ]+)/);
   if (!m) return null;

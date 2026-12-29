@@ -252,7 +252,9 @@ function assignNames(plans, staff) {
     .map((x) => ({ ...x, n: free.filter((s) => okFor(s, x.bs)).length }))
     .sort((a, b) => a.n - b.n || a.r.id - b.r.id);
   for (const { r, bs } of todo) {
-    const c = free.filter((s) => okFor(s, bs)).sort((a, b) => rank(a.tier) - rank(b.tier)
+    // preferred building: someone who prefers this building first; someone kept for another building last
+    const pref = (x) => { const p = x.prefer || []; return bs.some((b) => p.includes(b)) ? 0 : p.length ? 2 : 1; };
+    const c = free.filter((s) => okFor(s, bs)).sort((a, b) => rank(a.tier) - rank(b.tier) || pref(a) - pref(b)
       || (a.buildings.indexOf(bs[0]) === 0 ? 0 : 1) - (b.buildings.indexOf(bs[0]) === 0 ? 0 : 1) || a.i - b.i)[0];
     if (!c) { names.set(r.id, null); continue; }
     free.splice(free.indexOf(c), 1);
@@ -336,7 +338,8 @@ function staffNote(names, staff, esc) {
   const spare = (names.spare || []).filter((s) => s.tier !== "extra");
   return `<div class="warnline ${temps ? "amber" : "ok"} noprint">${temps ? `<b>${temps} temp${temps === 1 ? "" : "s"} needed</b> — nobody else working that day may work in those buildings. ` : ""}`
     + `${spare.length ? `Working but not on the plan: ${esc(spare.map((s) => s.name).join(", "))}. ` : ""}`
-    + `${staff.off.length ? `<details><summary>Off: ${staff.off.length}</summary>${esc(staff.off.map((o) => `${o.name} (${o.why})`).join(" · "))}</details>` : ""}</div>`;
+    + `${staff.off.some((o) => o.work) ? `Other work today: ${esc(staff.off.filter((o) => o.work).map((o) => `${o.name} – ${o.work}`).join(", "))}. ` : ""}`
+    + `${staff.off.some((o) => !o.work) ? `<details><summary>Off: ${staff.off.filter((o) => !o.work).length}</summary>${esc(staff.off.filter((o) => !o.work).map((o) => `${o.name} (${o.why})`).join(" · "))}</details>` : ""}</div>`;
 }
 const CODES_SHORT = { "Harbour View": "HV", "City Club": "CC" };
 // Beds24 room names often start with the building ("Albert 308", "WEX 522"): the sheet only needs the number
