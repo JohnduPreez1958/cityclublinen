@@ -49,9 +49,10 @@ const EMPTY_MIN = 5;          // checking an empty room, walking included
 const MINIS_PER_SLOT = 2;
 // which buildings are close (John, Dec 2026): Albert and Wex are next door; Port View and the Braemars are close;
 // City Club, Reserve, York, Plein, Milner and Argyle are close and can be linked to Albert/Wex if required;
+// Riverlands is about 4 km away: linked to the main group (Albert/Wex, City Club area) as required;
 // Hotel Bruxelles is about 2 km away: linked only as a last resort
 const PLAN_AREA = {
-  "Albert": "AW", "Wex": "AW", "Riverlands": "AW",
+  "Albert": "AW", "Wex": "AW", "Riverlands": "RV",
   "Port View": "PB", "Braemar": "PB",
   "City Club & Harbour View": "CC", "City Club Signature": "CC", "City Club Reserve": "CC",
   "York": "CC", "Plein": "CC", "Milner": "CC", "Argyle": "CC",
@@ -61,11 +62,13 @@ const PLAN_AREA = {
 function nearness(g1, g2) {
   const a = PLAN_AREA[g1], b = PLAN_AREA[g2];
   if (a && a === b && a !== "BX") return 1;
-  if ((a === "AW" && b === "CC") || (a === "CC" && b === "AW")) return 2;
+  const pair = [a, b].sort().join("-");
+  if (pair === "AW-CC" || pair === "AW-RV" || pair === "CC-RV") return 2;
   return 3;
 }
 const MOVE_BY = { 1: 10, 2: 15, 3: 30 }; // minutes to walk/drive there
-const moveMin = (g1, g2) => (g1 === "Albert" && g2 === "Wex") || (g1 === "Wex" && g2 === "Albert") ? 5 : MOVE_BY[nearness(g1, g2)];
+const moveMin = (g1, g2) => (g1 === "Albert" && g2 === "Wex") || (g1 === "Wex" && g2 === "Albert") ? 5
+  : PLAN_AREA[g1] === "RV" || PLAN_AREA[g2] === "RV" ? 30 : MOVE_BY[nearness(g1, g2)];
 const MOVE_MIN = 15; // shown in the notes
 const LATEST_MOVE = 14 * 60 + 30; // nobody is sent to another building after this
 const CHECK_IN = 15 * 60;     // rooms with a guest arriving must be done by then
