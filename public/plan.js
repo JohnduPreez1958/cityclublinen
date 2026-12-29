@@ -26,9 +26,11 @@ const PLAN_BUILDINGS = {
   "York":                { slot: 30, max: 7, sup: "Nadine", usual: "Bijoux" },
 };
 const PLAN_DEFAULT = { slot: 35, max: 6, sup: "" };
-// bedrooms per room, where Beds24's room type name doesn't say it (John, Dec 2026): Albert — all the 200s except 217 are 2-bed
+// bedrooms per room, where Beds24's room type name doesn't say it (John, Dec 2026):
+// Albert — all the 200s except 217 are 2-bed; City Club — 11A is 2-bed
 const PLAN_BEDROOMS = {
   "Albert": (no) => (no >= 200 && no < 300 && no !== 217 ? 2 : 1),
+  "City Club": (no, name) => (/(^|\s)11a$/i.test(name.trim()) ? 2 : 1),
 };
 const roomNo = (j) => { const m = String(j.room || "").match(/(\d+)\D*$/); return m ? +m[1] : null; };
 // 2-bed takes two studio slots for a checkout or TD (3-bed three); studio and 1-bed one
@@ -37,7 +39,7 @@ function bedrooms(j) {
   const m = t.match(/\b(2|3|two|three)[\s-]*(bed|br\b|slaap)/);
   if (m) return ({ 2: 2, 3: 3, two: 2, three: 3 })[m[1]];
   const rule = PLAN_BEDROOMS[j.building];
-  return rule && roomNo(j) != null ? rule(roomNo(j)) : 1;
+  return rule ? rule(roomNo(j), String(j.room || "")) : 1;
 }
 const PLAN_START = 11 * 60, PLAN_END = 17 * 60; // checkouts from 11:00 (after linen removal 10:15–11:00); day ends 17:00
 const DAY = PLAN_END - PLAN_START;
