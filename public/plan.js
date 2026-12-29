@@ -128,20 +128,21 @@ function planGroup(name, jobs) {
     }
     for (const r of rows) r.cells.sort((a, b) => (!!b.rooms[0].arriving - !!a.rooms[0].arriving) || roomSort(a.rooms[0], b.rooms[0]));
     let ok = true;
-    // then TD shared evenly, from the same floors: the i-th run of neighbouring TDs to the i-th person
-    // (if she has no time left, the nearest person who has)
-    tdCells.forEach((c, i) => {
-      if (!ok) return;
-      const want = Math.min(n - 1, Math.floor((i * n) / tdCells.length));
-      const near = rows.map((r, x) => ({ r, d: Math.abs(x - want) })).filter(({ r }) => r.load + c.min <= DAY).sort((a, b) => a.d - b.d)[0];
-      if (!near) { ok = false; return; }
-      near.r.cells.push(c); near.r.load += c.min;
-    });
-    // then minis: fill one person's day before starting the next
-    for (const c of ok ? miniCells : []) {
-      const r = rows.find((x) => x.load + c.min <= DAY);
-      if (!r) { ok = false; break; }
-      r.cells.push(c); r.load += c.min;
+    // then TD, then minis: whoever finishes first takes the next one, so no mini starts while a TD is still waiting
+    // and nobody does minis while someone else still has TDs. How many each gets is worked out that way; then each
+    // person gets that many rooms next to each other (the first person the lowest rooms, as with her checkouts).
+    for (const pool of [tdCells, miniCells]) {
+      if (!ok || !pool.length) continue;
+      const loads = rows.map((r) => r.load), count = rows.map(() => 0);
+      for (const c of pool) {
+        const i = loads.indexOf(Math.min(...loads));
+        if (loads[i] + c.min > DAY) { ok = false; break; }
+        loads[i] += c.min; count[i]++;
+      }
+      if (!ok) break;
+      let at = 0;
+      rows.forEach((r, i) => { for (const c of pool.slice(at, at + count[i])) { r.cells.push(c); r.load += c.min; } at += count[i]; });
+      if (rows.some((r) => r.load > DAY)) ok = false; // a 2-bed in someone's run can tip her over: try one more person
     }
     if (ok || n > 40) return { name, cfg, rows, empties: empty };
   }
@@ -161,7 +162,10 @@ function timeline(parts) {
   return out;
 }
 // guests arriving: their rooms done by check-in; and nobody moved on late
-const timelineOk = (tl) => tl.every((p, i) => (i === 0 || p.leave <= LATEST_MOVE) && p.end <= PLAN_END
+// and her day keeps the order: checkouts, then TD, then minis (no minis in one building before checkouts in the next)
+const KIND_ORDER = { checkout: 0, change: 1, light: 2, empty: 3 };
+const kindsInOrder = (tl) => { let m = 0; for (const p of tl) for (const c of p.cells) { const k = KIND_ORDER[c.kind] ?? 0; if (k < m) return false; m = k; } return true; };
+const timelineOk = (tl) => kindsInOrder(tl) && tl.every((p, i) => (i === 0 || p.leave <= LATEST_MOVE) && p.end <= PLAN_END
   && p.cells.every((c) => !(c.kind === "checkout" && c.rooms.some((j) => j.arriving)) || c.end <= CHECK_IN));
 
 function buildPlan(jobs) {
@@ -191,6 +195,26 @@ function buildPlan(jobs) {
     }
     if (!best) break;
     people = people.filter((_, i) => i !== best.a && i !== best.b).concat([best.order]);
+  }
+  // someone who came over from another building arrives later: if she still has TDs while a colleague in that building
+  // has started minis, they swap (she takes the minis, the colleague the TD), so TDs are done before minis
+  for (let guard = 0; guard < 200; guard++) {
+    let best = null;
+    const tls = people.map((ps) => timeline(ps));
+    tls.forEach((ta, a) => ta.forEach((pa, ia) => pa.cells.forEach((ca, xa) => {
+      if (ca.kind !== "light") return;
+      tls.forEach((tb, b) => { if (b === a) return; tb.forEach((pb, ib) => { if (pb.group !== pa.group) return; pb.cells.forEach((cb, xb) => {
+        if (cb.kind === "change" && cb.start > ca.start && (!best || cb.start - ca.start > best.gap)) best = { a, ia, xa, b, ib, xb, gap: cb.start - ca.start };
+      }); }); });
+    })));
+    if (!best) break;
+    const next = people.map((ps) => ps.map((p) => ({ ...p, cells: p.cells.slice() })));
+    const A = next[best.a][best.ia], B = next[best.b][best.ib], m = A.cells[best.xa], t = B.cells[best.xb];
+    A.cells[best.xa] = t; A.load += t.min - m.min; B.cells[best.xb] = m; B.load += m.min - t.min;
+    // keep each part in order: checkouts, TD, minis
+    for (const P of [A, B]) P.cells.sort((x, y) => (KIND_ORDER[x.kind] ?? 0) - (KIND_ORDER[y.kind] ?? 0));
+    if (![next[best.a], next[best.b]].every((ps) => load(ps) <= DAY && timelineOk(timeline(ps)))) break;
+    people = next;
   }
   // number everyone in building order; each building block lists who works there
   const order = (g) => { const i = Object.keys(PLAN_BUILDINGS).findIndex((b) => groupOf(b) === g); return i < 0 ? 99 : i; };
@@ -264,7 +288,7 @@ function renderPlanHTML(d, { building = "", buildingInfo = null, intro = true } 
     + (cs.some((c) => c.rooms.some((j) => j.added)) ? ` <span class="pl-new" title="New after ${esc(d.cutoff)}">new</span>` : "");
   const total = all.reduce((a, p) => a + p.rows.filter((r) => r.parts[0].group === p.name).length, 0);
   return `${intro ? `<div class="warnline info noprint">${names.size ? `A trial plan from Beds24 with names: permanent staff first, then semi-permanent, then extra — only in buildings each may work in, leaving out anyone off, on leave or who reported not coming in. Nobody is messaged.` : `A trial plan from Beds24, to check the room split and timing. Housekeepers are numbered — nobody is allocated or messaged.`}
-      Each person gets checkouts first (guest arriving = <span class="pl-arr">arr</span>, done first), then <b>TD</b> (shared evenly), then <b>M</b> minis (15 min each, 10 at City Club — as set per building). Empty rooms are on the <b>supervisor's</b> line.
+      Each person gets checkouts first (guest arriving = <span class="pl-arr">arr</span>, done first), then <b>TD</b> (shared so all TDs are done before anyone starts minis), then <b>M</b> minis (15 min each, 10 at City Club — as set per building). Empty rooms are on the <b>supervisor's</b> line.
       Someone without a full day in one building is combined with another building, moving no later than 14:30. <b>${total} housekeepers</b> in all.</div>${staffNote(names, d.staff, esc)}` : ""}
     <div class="pl-key noprint"><span class="pl-checkout">checkout</span><span class="pl-change">TD</span><span class="pl-light">mini</span><span class="pl-empty">empty rooms (supervisor)</span><span class="pl-away">other building</span></div>
     ${plans.map((p) => {
