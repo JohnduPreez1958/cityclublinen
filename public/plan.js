@@ -60,7 +60,10 @@ const PLAN_AREA = {
   "Hotel Bruxelles": "BX",
 };
 // 1 = close by, 2 = can be linked if required, 3 = last resort
+// City Club and Signature are one building complex: totally interchangeable, no walk (0 = best)
+const SAME_COMPLEX = (g1, g2) => [g1, g2].sort().join("|") === "City Club & Harbour View|City Club Signature";
 function nearness(g1, g2) {
+  if (SAME_COMPLEX(g1, g2)) return 0;
   const a = PLAN_AREA[g1], b = PLAN_AREA[g2];
   if (a && a === b && a !== "BX") return 1;
   const pair = [a, b].sort().join("-");
@@ -68,7 +71,7 @@ function nearness(g1, g2) {
   return 3;
 }
 const MOVE_BY = { 1: 10, 2: 15, 3: 30 }; // minutes to walk/drive there
-const moveMin = (g1, g2) => (g1 === "Albert" && g2 === "Wex") || (g1 === "Wex" && g2 === "Albert") ? 5
+const moveMin = (g1, g2) => SAME_COMPLEX(g1, g2) ? 0 : (g1 === "Albert" && g2 === "Wex") || (g1 === "Wex" && g2 === "Albert") ? 5
   : PLAN_AREA[g1] !== PLAN_AREA[g2] && ["RV", "PB"].some((x) => PLAN_AREA[g1] === x || PLAN_AREA[g2] === x) ? 30 : MOVE_BY[nearness(g1, g2)];
 const MOVE_MIN = 15; // shown in the notes
 const LATEST_MOVE = 14 * 60 + 30; // nobody is sent to another building after this
@@ -157,7 +160,7 @@ function buildPlan(jobs) {
   // every housekeeper as a list of parts (one per building)
   let people = plans.flatMap((p) => p.rows.map((r) => [{ group: p.name, cells: r.cells, load: r.load }]));
   const load = (ps) => ps.reduce((a, p, i) => a + p.load + (i ? moveMin(ps[i - 1].group, p.group) : 0), 0);
-  const tier = (ps) => ps.reduce((m, p, i) => (i ? Math.max(m, nearness(ps[i - 1].group, p.group)) : m), 1);
+  const tier = (ps) => ps.reduce((m, p, i) => (i ? Math.max(m, nearness(ps[i - 1].group, p.group)) : m), 0);
   // combine people without a full day: the emptiest first, with the one that fits best
   for (;;) {
     const short = people.map((ps, i) => ({ ps, i, free: DAY - load(ps) })).filter((x) => x.free >= FULL_ENOUGH).sort((a, b) => b.free - a.free);
