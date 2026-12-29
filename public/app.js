@@ -2124,71 +2124,8 @@ const rmIns = (j) => j.inspected || j.done;
 const stampTxt = (x, d) => `${esc(x.hm)}${x.day !== d ? " (next day)" : ""} · ${esc(x.by)}`;
 const longDay = (d) => new Date(d + "T12:00:00").toLocaleDateString("en-ZA", { weekday: "long", day: "numeric", month: "long" });
 
-// draft plan laid out like the manual planning sheet (see plan.js)
-function renderPlan(d) {
-  setPlanBuildings(linen.cfg && linen.cfg.buildingInfo);
-  const all = buildPlan(d.jobs);
-  const plans = rooms.building ? all.filter((p) => p.name === rooms.building || p.name.split(" & ").includes(rooms.building)) : all;
-  if (!plans.length) return `<div class="empty">No rooms found in Beds24 for this day.</div>`;
-  const shortB = (g) => ({ "City Club Signature": "Signature", "City Club Reserve": "Reserve", "Hotel Bruxelles": "Bruxelles" })[g] || g;
-  const label = (c, multi) => {
-    const nm = (j) => (multi && j.building !== multi ? (CODES_SHORT[j.building] || j.building) + " " : "") + shortRoom(j);
-    const rs = c.rooms.map(nm).join(" ");
-    return c.kind === "checkout" ? rs : c.kind === "change" ? rs + " TD" : (c.kind === "light" ? "M " : "E ") + rs;
-  };
-  const tags = (cs) => (cs.some((c) => c.rooms.some((j) => j.arriving)) ? ` <span class="pl-arr" title="Guest arriving — ready by ${esc(d.checkIn)}">arr</span>` : "")
-    + (cs.some((c) => c.rooms.some((j) => j.added)) ? ` <span class="pl-new" title="New after ${esc(d.cutoff)}">new</span>` : "");
-  const total = all.reduce((a, p) => a + p.rows.filter((r) => r.parts[0].group === p.name).length, 0);
-  return `<div class="warnline info noprint">A trial plan from Beds24, to check the room split and timing. Housekeepers are numbered — nobody is allocated or messaged.
-      Each person gets checkouts first (guest arriving = <span class="pl-arr">arr</span>, done first), then <b>TD</b> (shared evenly), then <b>M</b> minis (15 min each, 10 at City Club — as set per building). Empty rooms are on the <b>supervisor's</b> line.
-      Someone without a full day in one building is combined with another building, moving no later than 14:30. <b>${total} housekeepers</b> in all.</div>
-    <div class="pl-key noprint"><span class="pl-checkout">checkout</span><span class="pl-change">TD</span><span class="pl-light">mini</span><span class="pl-empty">empty rooms (supervisor)</span><span class="pl-away">other building</span></div>
-    ${plans.map((p) => {
-      const L = p.cfg.slot, cols = p.slots.length;
-      const multi = p.name.includes(" & ") ? p.name.split(" & ")[0] : null;
-      const rowHtml = (r) => {
-        const first = r.parts[0], here = first.group === p.name;
-        const prep = here ? `<td class="pl-prep">common area</td><td class="pl-prep">linen removal</td>` : `<td class="pl-away" colspan="2">at ${esc(shortB(first.group))}</td>`;
-        let skip = 0;
-        const tds = p.slots.map((sl, si) => {
-          if (skip > 0) { skip--; return ""; }
-          const part = r.parts.find((pt) => sl.start + L > pt.start && sl.start < pt.end) || null;
-          if (!part) return `<td></td>`;
-          if (part.group !== p.name) return sl.start <= part.start && part.start < sl.start + L || (sl.start === p.slots[0].start && part.start <= sl.start)
-            ? `<td class="pl-away">${part.start > PLAN_START ? "→ " : ""}${esc(shortB(part.group))}</td>` : `<td class="pl-away"></td>`;
-          const cs = part.cells.filter((c) => c.start >= sl.start && c.start < sl.start + L);
-          if (!cs.length) return sl.start < part.start && part.start < sl.start + L ? `<td class="pl-away">walk</td>` : `<td></td>`;
-          // a 2-bed (two slots long) spans two columns, like on the sheet
-          const span = cs.length === 1 ? Math.min(Math.round(cs[0].min / L), p.slots.length - si) : 1;
-          if (span > 1) skip = span - 1;
-          const beds = cs.length === 1 && cs[0].min > L && cs[0].kind !== "empty" ? ` <small>(${Math.round(cs[0].min / L)} bed)</small>` : "";
-          return `<td class="pl-${cs[0].kind}"${span > 1 ? ` colspan="${span}"` : ""}>${esc(cs.map((c) => label(c, multi)).join(" · "))}${beds}${tags(cs)}</td>`;
-        }).join("");
-        const note = (r.elsewhere.length ? ` <small class="muted">+ ${esc(r.elsewhere.map(shortB).join(", "))}</small>` : "")
-          + (PLAN_END - r.finish >= FULL_ENOUGH ? `<br><span class="pl-free">free from ${pmm(r.finish)} – ask the supervisor</span>` : "");
-        return `<tr><th>Housekeeper ${r.id}${note}</th>${prep}${tds}</tr>`;
-      };
-      const mine = p.rows.filter((r) => r.parts[0].group === p.name).length;
-      return `<section class="card pl-b"><div class="tablewrap"><table class="pl">
-        <thead><tr><th class="pl-name">${esc(p.name)}<br><small>${esc(longDay(d.date))}</small></th><th>9–10</th><th>10:15–11</th>
-          <th colspan="${cols}" class="pl-goal">${p.cfg.max} checkouts · 1 TD per slot · minis ${p.cfg.mini || 15} min · ${L} min slots</th></tr>
-          <tr><th>CLEANERS:</th><th></th><th></th>${p.slots.map((s) => `<th>${s.label}</th>`).join("")}</tr></thead>
-        <tbody>${p.rows.map(rowHtml).join("")}
-          <tr class="pl-sup"><th>SUPERVISOR</th><td colspan="2"><b>${esc(p.cfg.sup || "—")}</b></td>
-            <td colspan="${cols}" class="${p.empties.length ? "pl-empty" : ""}">${p.empties.length ? `Empty rooms to check: ${esc(p.empties.map(shortRoom).join(", "))}${tags(p.empties.map((j) => ({ rooms: [j] })))}` : ""}</td></tr></tbody></table></div>
-        <p class="muted small-note">${p.counts.co} checkouts${p.arrivals ? ` (${p.arrivals} with a guest arriving)` : ""} · ${p.counts.td} TD · ${p.counts.mini} minis · ${p.counts.empty} empty rooms
-          ${p.big.length ? `<br>2-bed (2 slots): ${esc(p.big.map(({ j, beds }) => shortRoom(j) + (beds > 2 ? ` (${beds} bed)` : "")).join(", "))}` : ""}
-          → ${p.rows.length} housekeeper${p.rows.length === 1 ? "" : "s"} here${p.rows.length > mine ? ` (${p.rows.length - mine} coming from another building)` : ""}, finishing ${p.rows.map((r) => pmm(r.finish)).join(", ")}${p.cfg.usual ? ` · usually: ${esc(p.cfg.usual)}` : ""}</p></section>`;
-    }).join("")}
-    <p class="muted small-note">Moves go to a nearby building first (Albert–Wex, Port View–Braemar, City Club area; City Club area and Albert/Wex linked if needed, Riverlands and Port View/Braemar to them if needed), Bruxelles only as a last resort; 5–30 min allowed for the walk or drive. A 2-bed checkout or TD takes two slots: from the Beds24 room type, and at Albert all the 200s except 217.</p>`;
-}
-const CODES_SHORT = { "Harbour View": "HV", "City Club": "CC" };
-// Beds24 room names often start with the building ("Albert 308", "WEX 522"): the sheet only needs the number
-const shortRoom = (j) => {
-  const r = String(j.room || ""), words = [j.building, ...String(j.building || "").split(" ")].filter((w) => w && w.length > 2);
-  for (const w of words.sort((a, b) => b.length - a.length)) if (r.toLowerCase().startsWith(w.toLowerCase() + " ")) return r.slice(w.length + 1).trim() || r;
-  return r;
-};
+// draft plan laid out like the manual planning sheet (drawn by plan.js, shared with the staff page /team)
+function renderPlan(d) { return renderPlanHTML(d, { building: rooms.building, buildingInfo: linen.cfg && linen.cfg.buildingInfo }); }
 
 async function renderRooms(force) {
   const app = $("#app");
@@ -2201,6 +2138,8 @@ async function renderRooms(force) {
       rooms.data = await api("rooms?date=" + rooms.date);
       // yesterday's unfinished rooms are shown on today's list until someone deals with them
       rooms.prev = rooms.date === linen.cfg.today ? await api("rooms?date=" + addDays(rooms.date, -1)).catch(() => null) : null;
+      // who has said (on the staff page) they can't come in or will be late
+      rooms.absence = state.user.role === "manager" ? (await api("absence?date=" + rooms.date).catch(() => ({ list: [] }))).list : [];
     } catch (e) { app.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
     if (state.tab !== "rooms") return;
   }
@@ -2238,6 +2177,7 @@ async function renderRooms(force) {
       <span class="seg">${[["list", "Room list"], ["plan", "Plan (trial)"], ["report", "Report"]].map(([v, t]) => `<button class="chip ${rooms.view === v ? "on" : ""}" data-rmview="${v}">${t}</button>`).join("")}</span>
       <button class="btn light small" id="rmRefresh">Refresh</button><button class="btn light small" id="rmPrint">Print</button></div>
     <div class="rep-head"><h2 style="margin:0">${rooms.view === "list" ? "Rooms" : rooms.view === "plan" ? "Housekeeper plan (trial)" : "Rooms report"} · ${esc(longDay(d.date))}${rooms.building ? " · " + esc(rooms.building) : ""}</h2></div>
+    ${(rooms.absence || []).length ? `<div class="warnline amber"><b>From the staff page:</b> ${rooms.absence.map((a) => `${esc(a.name)} — ${a.kind === "late" ? `late, there at ${esc(a.at)}` : "not coming in"} (${esc(a.reason)}${a.note ? ": " + esc(a.note) : ""}; sent ${esc(a.sent.hm)}${a.sent.day !== d.date ? " the day before" : ""})`).join(" · ")}</div>` : ""}
     ${d.warning ? `<div class="warnline red">${esc(d.warning)}</div>` : ""}
     ${d.untracked ? `<div class="warnline info">This day was before room lists were kept — shown from Beds24 as it is now, nothing ticked off.</div>` : d.provisional ? `<div class="warnline amber"><b>Not fixed yet.</b> This list is fixed at ${esc(d.cutoff)} on ${esc(longDay(addDays(d.date, -1)))}. Until then it follows Beds24 as bookings change.</div>`
       : `<div class="warnline info">List fixed at ${esc(hm(d.frozenAt))} on ${esc(longDay(new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Johannesburg" }).format(new Date(d.frozenAt))))}. Beds24 changes after that are marked <b>New</b> or <b>Not needed any more</b>.</div>`}
