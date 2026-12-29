@@ -1463,7 +1463,7 @@ async function renderFloor() {
       return `<div class="card mcard free ${lvl}"><div class="mhead"><div><b>${esc(m.id)}</b> · ${esc(m.name)}<div class="muted small-note">Free · ${m.kind === "iron" ? Object.entries(m.cap).map(([k, v]) => `${v} ${pItem(k).toLowerCase()}`).join(" / ") + " per hour" : `${m.minutes} min cycle`}</div>
         ${m.kind === "dry" && washWaiting.length ? `<div class="small-note idlemsg">Free while ${esc(washWaiting.map((x) => x.machine).join(", "))} ${washWaiting.length === 1 ? "has" : "have"} washing waiting — move it here</div>`
           : lvl ? `<div class="small-note idlemsg">Standing empty ${fmtMin(st)} — load it</div>` : ""}</div>
-      <div class="col"><button class="btn gold small" data-start="${m.id}">Start load</button>${m.kind === "wash" || m.kind === "dry" ? `<button class="linkbtn" data-down="${m.id}">Out of order?</button>` : ""}</div></div></div>`;
+      <div class="col"><button class="btn gold small" data-start="${m.id}">${m.kind === "iron" ? "Start ironing" : "Start load"}</button>${m.kind === "wash" || m.kind === "dry" ? `<button class="linkbtn" data-down="${m.id}">Out of order?</button>` : ""}</div></div></div>`;
     }
     const mins = l.minutes || m.minutes || 0;
     const due = mins ? l.startedAt + mins * 6e4 : null, late = due && now > due + slack * 6e4;
@@ -1506,8 +1506,11 @@ function loadForm(m) {
     <p class="muted">${esc(m.name)}${m.kind === "line" ? ` · about ${Math.round(m.minutes / 6) / 10} h, then ${m.finishMinutes || prod.cfg.machines.find((x) => x.kind === "dry")?.finishMinutes || 20} min in a dryer` : iron ? "" : ` · ${m.minutes} min`}</p>
     ${m.kind === "dry" || m.kind === "line" ? fromField(m) : ""}
     <label class="f">What is in it</label>
-    <div class="qgrid">${items.map((i) => `<label class="qrow"><span>${esc(i.name)}${m.cap[i.id] ? `<br><small class="muted">${iron ? `${m.cap[i.id]} per hour` : `full load ${m.cap[i.id]}`}</small>` : ""}</span>
-      <input type="number" inputmode="numeric" min="0" max="999" class="t q" id="ld_${i.id}" placeholder="0"></label>`).join("")}</div>
+    <div class="qgrid">${items.map((i) => { const bin = iron && m.bin && m.bin[i.id];
+      return `<label class="qrow"><span>${esc(i.name)}${m.cap[i.id] ? `<br><small class="muted">${iron ? `${m.cap[i.id]} per hour` : `full load ${m.cap[i.id]}`}</small>` : ""}
+        ${bin ? `<br><small class="muted">Full bin ${bin}${m.cap[i.id] ? ` ≈ ${Math.round((bin / m.cap[i.id]) * 60)} min` : ""}</small>` : ""}</span>
+      <input type="number" inputmode="numeric" min="0" max="999" class="t q" id="ld_${i.id}" placeholder="0">
+      ${bin ? `<button type="button" class="btn light small" data-bin="${i.id}">+1 bin</button>` : ""}</label>`; }).join("")}</div>
     ${iron && Object.keys(m.cap).length ? `<p class="muted" id="ldTime" style="margin-top:8px"></p>` : ""}
     ${m.kind === "line" || iron ? "" : `<div class="fillbox"><span>How full</span><div class="pbar"><span id="ldBar" style="width:0%"></span></div><b id="ldPct">0%</b></div>`}
     ${m.kind === "dry" ? `<label class="small-note" style="display:block;margin-top:8px"><input type="checkbox" id="ldFin"> Finishing: these came off the drying lines (${m.finishMinutes || 20} min)</label>` : ""}
@@ -1517,8 +1520,9 @@ function loadForm(m) {
     const read = () => Object.fromEntries(items.map((i) => [i.id, +(s.querySelector("#ld_" + i.id).value || 0)]));
     const upd = () => {
       if (iron && s.querySelector("#ldTime")) {
-        const mins = Math.round(Object.entries(read()).reduce((a, [k, v]) => a + (m.cap[k] ? v / m.cap[k] : 0), 0) * 60);
-        s.querySelector("#ldTime").textContent = mins ? `At the normal rate this takes about ${mins} min.` : "";
+        const q = read(), mins = Math.round(Object.entries(q).reduce((a, [k, v]) => a + (m.cap[k] ? v / m.cap[k] : 0), 0) * 60);
+        const bins = m.bin ? Object.entries(q).reduce((a, [k, v]) => a + (m.bin[k] ? v / m.bin[k] : 0), 0) : 0;
+        s.querySelector("#ldTime").textContent = mins ? `${bins ? `${Math.round(bins * 10) / 10} bin${Math.round(bins * 10) === 10 ? "" : "s"} · ` : ""}At the normal rate this takes about ${mins} min — done about ${hm(Date.now() + mins * 6e4)}.` : "";
       }
       if (m.kind === "line" || iron) return;
       const q = read(), f = Object.entries(q).reduce((a, [k, v]) => a + (m.cap[k] ? v / m.cap[k] : 0), 0), pct = Math.round(f * 100);
@@ -1527,6 +1531,12 @@ function loadForm(m) {
       s.querySelector("#ldPct").textContent = pct + "%" + (pct > 105 ? " — too full" : pct && pct < 70 ? " — half empty" : "");
     };
     s.querySelectorAll(".qgrid input").forEach((x) => (x.oninput = upd));
+    // ironing: one tap adds a full bin of that item (filled to the standard)
+    s.querySelectorAll("[data-bin]").forEach((b) => (b.onclick = (e) => {
+      e.preventDefault();
+      const x = s.querySelector("#ld_" + b.dataset.bin);
+      x.value = (+x.value || 0) + m.bin[b.dataset.bin]; x.dataset.typed = 1; upd();
+    }));
     // picking a washer fills in what was in it; picking a batch from the lines ticks "finishing"
     const pickFrom = () => {
       const r = s.querySelector("[name=ldFrom]:checked"), src = r && [...prod.running, ...(prod.recentWash || [])].find((l) => l.key === r.value);
@@ -1718,7 +1728,8 @@ async function renderMachineSetup(box) {
         ${m.kind === "iron" ? "" : `<span class="rin" style="flex:0 0 ${m.kind === "line" ? 150 : 110}px"><input class="t" data-mm="${i}" type="number" min="10" max="${m.kind === "line" ? 1440 : 300}" value="${m.minutes}"> min${m.kind === "line" ? " on line" : ""}</span>`}
         ${m.kind === "dry" ? `<span class="rin" style="flex:0 0 150px"><input class="t" data-mf="${i}" type="number" min="5" max="120" value="${m.finishMinutes || 20}"> min finish</span>` : ""}
         <button class="btn light small" data-mx="${i}" title="Remove">✕</button></div>
-        ${m.kind === "line" ? "" : `${m.kind === "iron" ? `<p class="muted small-note" style="margin:4px 0">Pieces per hour (leave empty if there is no normal rate)</p>` : ""}<div class="capgrid">${items.map((it) => `<label><span>${esc(it.name)}</span><input class="t" type="number" min="0" max="999" data-mc="${i}:${esc(it.id)}" value="${m.cap[it.id] || ""}" placeholder="–"></label>`).join("")}</div>`}</div>`).join("")}
+        ${m.kind === "line" ? "" : `${m.kind === "iron" ? `<p class="muted small-note" style="margin:4px 0">Pieces per hour (leave empty if there is no normal rate)</p>` : ""}<div class="capgrid">${items.map((it) => `<label><span>${esc(it.name)}</span><input class="t" type="number" min="0" max="999" data-mc="${i}:${esc(it.id)}" value="${m.cap[it.id] || ""}" placeholder="–"></label>`).join("")}</div>`}
+        ${m.kind === "iron" ? `<p class="muted small-note" style="margin:6px 0 4px">Full bin (filled to the standard)</p><div class="capgrid">${items.map((it) => `<label><span>${esc(it.name)}</span><input class="t" type="number" min="0" max="999" data-mb="${i}:${esc(it.id)}" value="${(m.bin || {})[it.id] || ""}" placeholder="–"></label>`).join("")}</div>` : ""}</div>`).join("")}
       <button class="btn light small" id="mAdd">+ Add machine</button>
       <label class="f" for="mSlack" style="margin-top:12px">Minutes allowed to empty and reload a washer or dryer</label>
       <input id="mSlack" class="t" type="number" min="2" max="60" value="${prod.cfg.slack || 10}" style="max-width:100px">
@@ -1735,6 +1746,7 @@ async function renderMachineSetup(box) {
       box.querySelectorAll("[data-mm]").forEach((x) => (ms[+x.dataset.mm].minutes = +x.value));
       box.querySelectorAll("[data-mf]").forEach((x) => (ms[+x.dataset.mf].finishMinutes = +x.value));
       box.querySelectorAll("[data-mc]").forEach((x) => { const [i, k] = x.dataset.mc.split(":"); ms[+i].cap[k] = +x.value || 0; });
+      box.querySelectorAll("[data-mb]").forEach((x) => { const [i, k] = x.dataset.mb.split(":"); ms[+i].bin = ms[+i].bin || {}; ms[+i].bin[k] = +x.value || 0; });
       box.querySelectorAll("[data-in]").forEach((x) => (items[+x.dataset.in].name = x.value));
     };
     box.querySelectorAll("[data-mk]").forEach((x) => (x.onchange = () => { sync(); draw(); }));
