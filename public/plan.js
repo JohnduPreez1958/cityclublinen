@@ -212,6 +212,39 @@ function buildPlan(jobs) {
   });
 }
 
+// ---------- names on the plan: each row gets the best person who is working that day and may work in all its buildings.
+// permanent first, then semi-permanent, then extra; within that, someone whose first building is this one;
+// the hardest rows to fill (e.g. two buildings, or a building few may work in) are filled first. Nobody left → "Temp needed".
+function assignNames(plans, staff) {
+  const names = new Map();
+  if (!staff || !staff.working || !(staff.working.length + staff.off.length)) return names; // no list uploaded yet: numbered
+  const rows = new Map();
+  for (const p of plans) for (const r of p.rows) if (!rows.has(r.id)) rows.set(r.id, r);
+  const need = (r) => [...new Set(r.parts.flatMap((pt) => pt.group.split(" & ")))];
+  const rank = (t) => ({ perm: 0, semi: 1, extra: 2 })[t] ?? 3;
+  const okFor = (s, bs) => bs.every((b) => (s.buildings || []).includes(b) && !(s.notAt || []).includes(b));
+  const free = staff.working.map((s, i) => ({ ...s, i }));
+  const todo = [...rows.values()].map((r) => ({ r, bs: need(r) }))
+    .map((x) => ({ ...x, n: free.filter((s) => okFor(s, x.bs)).length }))
+    .sort((a, b) => a.n - b.n || a.r.id - b.r.id);
+  for (const { r, bs } of todo) {
+    const c = free.filter((s) => okFor(s, bs)).sort((a, b) => rank(a.tier) - rank(b.tier)
+      || (a.buildings.indexOf(bs[0]) === 0 ? 0 : 1) - (b.buildings.indexOf(bs[0]) === 0 ? 0 : 1) || a.i - b.i)[0];
+    if (!c) { names.set(r.id, null); continue; }
+    free.splice(free.indexOf(c), 1);
+    names.set(r.id, c);
+  }
+  names.spare = free; // working that day but not needed on the plan
+  return names;
+}
+const TIER_SHORT = { perm: "", semi: "semi-permanent", extra: "extra" };
+function whoHtml(names, id, esc) {
+  if (!names.size) return `Housekeeper ${id}`;
+  const s = names.get(id);
+  if (!s) return `<span class="pl-temp">Temp needed</span>`;
+  return `${esc(s.name)}${TIER_SHORT[s.tier] ? ` <small class="muted">(${TIER_SHORT[s.tier]})</small>` : ""}${s.late ? ` <span class="pl-arr" title="Will be late (staff page)">late, ${esc(s.late)}</span>` : ""}`;
+}
+
 const planEsc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const planDay = (d) => new Date(d + "T12:00:00").toLocaleDateString("en-ZA", { weekday: "long", day: "numeric", month: "long" });
 // ---------- drawing the plan (used by the linen app and by the staff page /team)
@@ -219,6 +252,7 @@ function renderPlanHTML(d, { building = "", buildingInfo = null, intro = true } 
   const esc = planEsc, longDay = planDay;
   setPlanBuildings(buildingInfo);
   const all = buildPlan(d.jobs);
+  const names = assignNames(all, d.staff);
   const plans = building ? all.filter((p) => p.name === building || p.name.split(" & ").includes(building)) : all;
   if (!plans.length) return `<div class="empty">No rooms found in Beds24 for this day.</div>`;
   const shortB = (g) => ({ "City Club Signature": "Signature", "City Club Reserve": "Reserve", "Hotel Bruxelles": "Bruxelles" })[g] || g;
@@ -230,9 +264,9 @@ function renderPlanHTML(d, { building = "", buildingInfo = null, intro = true } 
   const tags = (cs) => (cs.some((c) => c.rooms.some((j) => j.arriving)) ? ` <span class="pl-arr" title="Guest arriving — ready by ${esc(d.checkIn)}">arr</span>` : "")
     + (cs.some((c) => c.rooms.some((j) => j.added)) ? ` <span class="pl-new" title="New after ${esc(d.cutoff)}">new</span>` : "");
   const total = all.reduce((a, p) => a + p.rows.filter((r) => r.parts[0].group === p.name).length, 0);
-  return `${intro ? `<div class="warnline info noprint">A trial plan from Beds24, to check the room split and timing. Housekeepers are numbered — nobody is allocated or messaged.
+  return `${intro ? `<div class="warnline info noprint">${names.size ? `A trial plan from Beds24 with names: permanent staff first, then semi-permanent, then extra — only in buildings each may work in, leaving out anyone off, on leave or who reported not coming in. Nobody is messaged.` : `A trial plan from Beds24, to check the room split and timing. Housekeepers are numbered — nobody is allocated or messaged.`}
       Each person gets checkouts first (guest arriving = <span class="pl-arr">arr</span>, done first), then <b>TD</b> (shared evenly), then <b>M</b> minis (15 min each, 10 at City Club — as set per building). Empty rooms are on the <b>supervisor's</b> line.
-      Someone without a full day in one building is combined with another building, moving no later than 14:30. <b>${total} housekeepers</b> in all.</div>` : ""}
+      Someone without a full day in one building is combined with another building, moving no later than 14:30. <b>${total} housekeepers</b> in all.</div>${staffNote(names, d.staff, esc)}` : ""}
     <div class="pl-key noprint"><span class="pl-checkout">checkout</span><span class="pl-change">TD</span><span class="pl-light">mini</span><span class="pl-empty">empty rooms (supervisor)</span><span class="pl-away">other building</span></div>
     ${plans.map((p) => {
       const L = p.cfg.slot, cols = p.slots.length;
@@ -257,7 +291,7 @@ function renderPlanHTML(d, { building = "", buildingInfo = null, intro = true } 
         }).join("");
         const note = (r.elsewhere.length ? ` <small class="muted">+ ${esc(r.elsewhere.map(shortB).join(", "))}</small>` : "")
           + (PLAN_END - r.finish >= FULL_ENOUGH ? `<br><span class="pl-free">free from ${pmm(r.finish)} – ask the supervisor</span>` : "");
-        return `<tr><th>Housekeeper ${r.id}${note}</th>${prep}${tds}</tr>`;
+        return `<tr><th>${whoHtml(names, r.id, esc)}${note}</th>${prep}${tds}</tr>`;
       };
       const mine = p.rows.filter((r) => r.parts[0].group === p.name).length;
       return `<section class="card pl-b"><div class="tablewrap"><table class="pl">
@@ -272,6 +306,14 @@ function renderPlanHTML(d, { building = "", buildingInfo = null, intro = true } 
           → ${p.rows.length} housekeeper${p.rows.length === 1 ? "" : "s"} here${p.rows.length > mine ? ` (${p.rows.length - mine} coming from another building)` : ""}, finishing ${p.rows.map((r) => pmm(r.finish)).join(", ")}${p.cfg.usual ? ` · usually: ${esc(p.cfg.usual)}` : ""}</p></section>`;
     }).join("")}
     <p class="muted small-note">Moves go to a nearby building first (Albert–Wex, Port View–Braemar, City Club area; City Club area and Albert/Wex linked if needed, Riverlands and Port View/Braemar to them if needed), Bruxelles only as a last resort; 5–30 min allowed for the walk or drive. A 2-bed checkout or TD takes two slots: from the Beds24 room type, and at Albert all the 200s except 217.</p>`;
+}
+function staffNote(names, staff, esc) {
+  if (!staff) return "";
+  const temps = [...names.values()].filter((v) => v === null).length;
+  const spare = (names.spare || []).filter((s) => s.tier !== "extra");
+  return `<div class="warnline ${temps ? "amber" : "ok"} noprint">${temps ? `<b>${temps} temp${temps === 1 ? "" : "s"} needed</b> — nobody else working that day may work in those buildings. ` : ""}`
+    + `${spare.length ? `Working but not on the plan: ${esc(spare.map((s) => s.name).join(", "))}. ` : ""}`
+    + `${staff.off.length ? `<details><summary>Off: ${staff.off.length}</summary>${esc(staff.off.map((o) => `${o.name} (${o.why})`).join(" · "))}</details>` : ""}</div>`;
 }
 const CODES_SHORT = { "Harbour View": "HV", "City Club": "CC" };
 // Beds24 room names often start with the building ("Albert 308", "WEX 522"): the sheet only needs the number
@@ -305,6 +347,7 @@ function renderLinenHTML(d, { building = "", buildingInfo = null } = {}) {
   const esc = planEsc;
   setPlanBuildings(buildingInfo);
   const plans = buildPlan(d.jobs);
+  const names = assignNames(plans, d.staff);
   // every cleaner once (she can appear in two buildings' blocks), with her linen per building
   const people = new Map();
   for (const p of plans) for (const r of p.rows) if (!people.has(r.id)) {
@@ -326,8 +369,8 @@ function renderLinenHTML(d, { building = "", buildingInfo = null } = {}) {
   const pRows = [...people.entries()].filter(([, per]) => !building || per.has(building)).map(([id, per]) => {
     const bs = [...per.keys()].sort((a, b) => order(a) - order(b));
     const tot = bs.reduce((a, b) => addLinen(a, per.get(b)), zeroLinen());
-    if (bs.length === 1) return `<tr><th>Housekeeper ${id}</th><td>${esc(bs[0])}${own(bs[0]) ? " <small>(own laundry)</small>" : ""}</td>${nums(tot)}</tr>`;
-    return bs.map((b, i) => `<tr><th>${i ? "" : `Housekeeper ${id}`}</th><td>${esc(b)}${own(b) ? " <small>(own laundry)</small>" : ""}</td>${nums(per.get(b))}</tr>`).join("")
+    if (bs.length === 1) return `<tr><th>${whoHtml(names, id, esc)}</th><td>${esc(bs[0])}${own(bs[0]) ? " <small>(own laundry)</small>" : ""}</td>${nums(tot)}</tr>`;
+    return bs.map((b, i) => `<tr><th>${i ? "" : whoHtml(names, id, esc)}</th><td>${esc(b)}${own(b) ? " <small>(own laundry)</small>" : ""}</td>${nums(per.get(b))}</tr>`).join("")
       + `<tr class="ln-sub"><th></th><td>Her total (${bs.length} buildings)</td>${nums(tot)}</tr>`;
   }).join("");
   const main = bNames.filter((b) => !own(b)).reduce((a, b) => addLinen(a, byB.get(b)), zeroLinen());
@@ -344,4 +387,4 @@ function renderLinenHTML(d, { building = "", buildingInfo = null } = {}) {
       <p class="muted small-note">Rooms with 2 single beds (${esc(Object.entries(PLAN_BUILDINGS).filter(([, c]) => c.twins).map(([b, c]) => b + " " + c.twins).join("; ") || "none")}) count as 2 beds — single sheets and covers.</p></section>`;
 }
 
-if (typeof module !== "undefined") module.exports = { buildPlan, setPlanBuildings };
+if (typeof module !== "undefined") module.exports = { buildPlan, setPlanBuildings, assignNames };

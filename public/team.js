@@ -110,7 +110,7 @@ function draw() {
 }
 function planHtml(p) {
   if (p.error) return `<p class="muted">${esc(p.error)}</p>`;
-  return `<p class="muted small-note">The plan for ${esc(planDay(p.date))}. Housekeepers are numbered for now; your supervisor gives you your rooms.</p>`
+  return `<p class="muted small-note">The plan for ${esc(planDay(p.date))}. Find your name to see your rooms; your supervisor confirms them.</p>`
     + renderPlanHTML(p, { buildingInfo: p.buildingInfo, intro: false });
 }
 

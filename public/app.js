@@ -1235,6 +1235,7 @@ function renderLinenSetup(head) {
         <label class="small-note" style="flex:1">Turndown linen back by<input class="t" type="time" id="stTd" value="${esc((linen.cfg.slipTimes || {}).turndownBy || "17:00")}"></label></div>
         <p class="muted small-note" style="margin:6px 0 0">Checkout linen must be back by the checkout time; turndown linen, plus any checkout linen still out, by the turndown time.</p></div>
       <h3>Buildings</h3><div class="card" id="buildingSetup"></div>
+      <h3>Housekeepers for the plan — off days and leave</h3><div class="card" id="planStaff"><p class="muted">Loading…</p></div>
       <h3>Laundry machines</h3><div class="card" id="machineSetup"><p class="muted">Loading…</p></div>
       <h3>Staff logins</h3><div class="card" id="staffLogins"><p class="muted">Loading…</p></div>
       <h3>Fresh start — clear all linen still out</h3><div class="card" id="freshStart"><p class="muted">Loading…</p></div>
@@ -1266,6 +1267,7 @@ function renderLinenSetup(head) {
     $("#hPrint").onclick = printPins;
     renderStaffLogins();
     renderBuildingSetup($("#buildingSetup"));
+    renderPlanStaff($("#planStaff"));
     renderMachineSetup($("#machineSetup"));
     renderFreshStart($("#freshStart"));
 
@@ -1278,6 +1280,190 @@ function renderLinenSetup(head) {
     };
   };
   draw();
+}
+
+// ---------- housekeepers for the plan: who may work where, weekly off day, every-second-week day off, leave.
+// The plan (Rooms today → Plan) uses this to put names on the rows. Saved on its own (button below the list).
+const PS_DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const PS_TIERS = [["perm", "Permanent"], ["semi", "Semi-permanent"], ["extra", "Extra (temps)"]];
+// every second week: the first day off of each group (the list repeats every 14 days)
+const PS_ALT = [["", "—"], ["2026-12-06", "Sunday group 1 (off 3, 17, 31 Jan…)"], ["2026-12-13", "Sunday group 2 (off 10, 24 Jan…)"],
+  ["2026-12-05", "Saturday group 1 (off 2, 16, 30 Jan…)"], ["2026-12-12", "Saturday group 2 (off 9, 23 Jan…)"]];
+const psShort = (d) => new Date(d + "T12:00:00").toLocaleDateString("en-ZA", { day: "numeric", month: "short" });
+async function renderPlanStaff(box) {
+  let list;
+  const me = (box._ps = {}); // Settings drawn again before the list arrived: only the newest one fills the box
+  try { list = (await api("hkstaff")).list.map((x) => JSON.parse(JSON.stringify(x))); if (box._ps !== me) return; } catch (e) { box.innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
+  const blds = linen.cfg.buildings || [];
+  let open = null, dirty = false;
+  const today = linen.cfg.today;
+  const leaveTxt = (s) => (s.leave || []).filter((l) => l.to >= today).map((l) => `${psShort(l.from)}–${psShort(l.to)}`).join(", ");
+  const bTxt = (s) => (s.buildings.length >= blds.length - 1 ? "all buildings" : s.buildings.join(", ") || "no building ticked");
+  const draw = () => {
+    box.innerHTML = `${list.length ? "" : `<div class="warnline amber"><b>No housekeepers loaded yet.</b> Tap <b>Upload updated list</b> and choose your Permanent list, then the Semi-permanent and the Extra lists (one at a time). Until then the plan shows Housekeeper 1, 2, 3…</div>`}
+      <p class="muted small-note" style="margin-top:0">The plan uses these names: permanent first, then semi-permanent, then extra — only in the buildings ticked, and not on a day off, an every-second-week day off, leave, or after reporting "not coming in" on the staff page.</p>
+      <div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn light small" id="psUp">Upload updated list (Excel)</button><input type="file" id="psFile" accept=".xlsx,.xls,.ods,.csv" class="hidden">
+        <button class="btn light small" id="psAdd">+ Add housekeeper</button></div><div id="psUpOut"></div>
+      ${PS_TIERS.map(([t, tn]) => `<div class="ps-tier">${tn} (${list.filter((s) => s.tier === t && s.active).length})</div>`
+        + list.map((s, i) => [s, i]).filter(([s]) => s.tier === t).map(([s, i]) => `<div class="ps-row ${s.active ? "" : "off"}">
+          <span class="nm">${esc(s.name)}</span>
+          <span class="sm">${s.offDay !== null ? "Off " + PS_DAYS[s.offDay] : t === "extra" ? "" : "<b>no off day</b>"}${s.altOff ? " · " + esc((PS_ALT.find((a) => a[0] === s.altOff) || [, "every 2nd " + PS_DAYS[new Date(s.altOff + "T12:00:00").getDay()]])[1].replace(/ \(.*/, "")) : ""}${s.onlyDays ? " · only " + s.onlyDays.map((d) => PS_DAYS[d].slice(0, 3)).join("/") : ""}
+            ${leaveTxt(s) ? ` · <b>leave ${esc(leaveTxt(s))}</b>` : ""}<br>${esc(bTxt(s))}${s.notAt.length ? " · not at " + esc(s.notAt.join(", ")) : ""}</span>
+          <button class="btn light small" data-pse="${i}">${open === i ? "Close" : "Edit / leave"}</button></div>${open === i ? editHtml(s, i) : ""}`).join("")).join("")}
+      <p id="psErr" style="color:var(--red);min-height:1.2em"></p>
+      <button class="btn gold block" id="psSave" ${dirty ? "" : "disabled"}>Save housekeepers for the plan</button>`;
+    box.querySelectorAll("[data-pse]").forEach((b) => (b.onclick = () => { sync(); open = open === +b.dataset.pse ? null : +b.dataset.pse; draw(); }));
+    box.querySelectorAll("[data-psladd]").forEach((b) => (b.onclick = () => {
+      sync(); const f = $("#psLf").value, t = $("#psLt").value || f;
+      if (!f) return toast("Choose the first day of leave"); if (t < f) return toast("The last day is before the first day");
+      if (list[open].leave.some((l) => l.from === f && l.to === t)) return toast("That leave is already there");
+      list[open].leave.push({ from: f, to: t }); list[open].leave.sort((a, b) => a.from.localeCompare(b.from)); dirty = true; draw();
+    }));
+    box.querySelectorAll("[data-psldel]").forEach((b) => (b.onclick = () => { sync(); list[open].leave.splice(+b.dataset.psldel, 1); dirty = true; draw(); }));
+    box.querySelectorAll("input,select").forEach((x) => x.addEventListener("change", () => { if (x.id !== "psFile" && x.id !== "psLf" && x.id !== "psLt") { dirty = true; $("#psSave").disabled = false; } }));
+    $("#psAdd").onclick = () => { sync(); list.push({ id: "", name: "", place: "", tier: "extra", buildings: [], notAt: [], offDay: null, altOff: null, onlyDays: null, leave: [], phone: "", note: "", active: true }); open = list.length - 1; dirty = true; draw(); };
+    $("#psSave").onclick = async () => {
+      sync();
+      try { list = (await api("hkstaff", { method: "POST", body: { list } })).list; dirty = false; open = null; toast("Housekeepers for the plan saved"); draw(); }
+      catch (e) { $("#psErr").textContent = e.message; }
+    };
+    $("#psUp").onclick = () => $("#psFile").click();
+    $("#psFile").onchange = (e) => e.target.files[0] && psUpload(e.target.files[0]);
+  };
+  const editHtml = (s, i) => {
+    const alts = PS_ALT.some((a) => a[0] === (s.altOff || "")) ? PS_ALT : [...PS_ALT, [s.altOff, "Every second week from " + psShort(s.altOff)]];
+    const checks = (field, which) => `<div class="ps-checks">${blds.map((b) => `<label><input type="checkbox" data-ps${field}="${esc(b)}" ${(s[which] || []).includes(b) ? "checked" : ""}> ${esc(b)}</label>`).join("")}</div>`;
+    return `<div class="ps-edit">
+      <div class="setrow"><label style="flex:2">Name<input class="t" id="psName" value="${esc(s.name)}" maxlength="40"></label>
+        <label style="flex:1">Group<select class="t" id="psTier">${PS_TIERS.map(([t, tn]) => `<option value="${t}" ${s.tier === t ? "selected" : ""}>${tn}</option>`).join("")}</select></label>
+        <label style="flex:1"><input type="checkbox" id="psAct" ${s.active ? "checked" : ""}> Still working</label></div>
+      <div class="setrow"><label style="flex:1">Weekly day off<select class="t" id="psOff"><option value="">—</option>${PS_DAYS.map((d, n) => `<option value="${n}" ${s.offDay === n ? "selected" : ""}>${d}</option>`).join("")}</select></label>
+        <label style="flex:2">Also off every second week<select class="t" id="psAlt">${alts.map(([v, t]) => `<option value="${v}" ${(s.altOff || "") === v ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label></div>
+      <label>Only available on (leave all empty if any day)</label><div class="ps-checks">${PS_DAYS.map((d, n) => `<label><input type="checkbox" data-psday="${n}" ${(s.onlyDays || []).includes(n) ? "checked" : ""}> ${d.slice(0, 3)}</label>`).join("")}</div>
+      <label><b>Leave</b></label>
+      ${(s.leave || []).map((l, n) => `<div class="ps-leave">${psShort(l.from)} – ${psShort(l.to)}${l.to < today ? ' <small class="muted">(past)</small>' : ""} <button class="btn light small" data-psldel="${n}">Remove</button></div>`).join("") || `<p class="muted small-note" style="margin:2px 0">No leave entered.</p>`}
+      <div class="ps-leave">From <input type="date" class="t" id="psLf" style="max-width:160px"> to <input type="date" class="t" id="psLt" style="max-width:160px"> <button class="btn small" data-psladd="1">Add leave</button></div>
+      <label>May work in</label>${checks("b", "buildings")}
+      <label>Never at</label>${checks("n", "notAt")}
+      <div class="setrow"><label style="flex:1">Lives in<input class="t" id="psPlace" value="${esc(s.place || "")}" maxlength="40"></label>
+        <label style="flex:1">Phone<input class="t" id="psPhone" value="${esc(s.phone || "")}" maxlength="20"></label></div>
+      <label>Note<input class="t" id="psNote" value="${esc(s.note || "")}" maxlength="120"></label></div>`;
+  };
+  const sync = () => {
+    if (open === null || !$("#psName")) return;
+    const s = list[open];
+    s.name = $("#psName").value.trim(); s.tier = $("#psTier").value; s.active = $("#psAct").checked;
+    s.offDay = $("#psOff").value === "" ? null : +$("#psOff").value; s.altOff = $("#psAlt").value || null;
+    const od = [...box.querySelectorAll("[data-psday]:checked")].map((x) => +x.dataset.psday); s.onlyDays = od.length ? od : null;
+    s.buildings = [...box.querySelectorAll("[data-psb]:checked")].map((x) => x.dataset.psb);
+    s.notAt = [...box.querySelectorAll("[data-psn]:checked")].map((x) => x.dataset.psn);
+    s.place = $("#psPlace").value.trim(); s.phone = $("#psPhone").value.trim(); s.note = $("#psNote").value.trim();
+  };
+  // upload the same kind of Excel list as before (Housekeeper / Property / Comments / Off days / Leave days / Contact Number)
+  async function psUpload(file) {
+    const out = $("#psUpOut");
+    out.innerHTML = `<p class="muted">Reading ${esc(file.name)}…</p>`;
+    try {
+      if (!window.XLSX) await new Promise((ok, bad) => { const sc = document.createElement("script"); sc.src = "https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"; sc.onload = ok; sc.onerror = () => bad(new Error("Could not load the Excel reader — check the internet connection")); document.head.appendChild(sc); });
+      const wb = XLSX.read(await file.arrayBuffer(), { cellDates: true });
+      const changes = [], next = list.map((x) => JSON.parse(JSON.stringify(x)));
+      const key = (n) => String(n || "").trim().split(/\s+/)[0].toLowerCase();
+      for (const name of wb.SheetNames) {
+        const rows = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: true, defval: "" }).map((r) => r.map((c) => (Object.prototype.toString.call(c) === "[object Date]" ? c : String(c))));
+        const h = rows.findIndex((r) => r.some((c) => /off days/i.test(c)));
+        if (h < 0) continue;
+        const col = (re) => rows[h].findIndex((c) => re.test(String(c)));
+        const cS = col(/sundays? off/i), cP = col(/property/i), cC = col(/comment/i), cO = col(/off days/i), cL = col(/leave/i), cT = col(/contact|phone/i);
+        const head = String(rows[h][0] || name);
+        const tier = /semi/i.test(head) ? "semi" : /perm/i.test(head) ? "perm" : "extra";
+        for (const r of rows.slice(h + 1)) {
+          const raw = String(r[0] || "").trim(); if (!raw) continue;
+          const [nm, place = ""] = raw.split(/\s+-\s+/);
+          const off = PS_DAYS.findIndex((d) => d.toLowerCase() === String(r[cO] || "").trim().toLowerCase());
+          const lv = psLeave(String(cL >= 0 ? r[cL] : ""));
+          const phone = cT >= 0 ? String(r[cT] || "").replace(/[^\d ]/g, "").trim() : "";
+          const alt = cS >= 0 ? psAlt(r[cS]) : null;
+          // same full name; or the same first name when only one person has it and she is in the same group (so "Natasha 2" stays apart)
+          const same = next.filter((x) => key(x.name) === key(nm));
+          let s = next.find((x) => x.name.toLowerCase() === nm.trim().toLowerCase()) || (same.length === 1 && same[0].tier === tier ? same[0] : null);
+          if (!s) {
+            const note = cC >= 0 ? String(r[cC] || "") : "";
+            s = { id: "", name: nm.trim(), place: place.trim(), tier, buildings: psBlds(String(cP >= 0 ? r[cP] : ""), blds), notAt: /argyle/i.test(note) ? ["Argyle"] : /not.*bruxelles/i.test(note) ? ["Hotel Bruxelles"] : [],
+              offDay: off >= 0 ? off : null, altOff: alt, onlyDays: psOnly(note), leave: lv, phone, note, active: true };
+            for (const bi of linen.cfg.buildingInfo || []) // also where she usually works (Settings → Buildings), e.g. Port View
+              if (String(bi.usual || "").split(",").some((u) => u.trim().toLowerCase() === s.name.toLowerCase()) && !s.buildings.includes(bi.name) && !s.notAt.includes(bi.name)) s.buildings.push(bi.name);
+            s.buildings = s.buildings.filter((b) => !s.notAt.includes(b));
+            next.push(s); changes.push(`<b>New:</b> ${esc(s.name)} (${tier === "perm" ? "permanent" : tier === "semi" ? "semi-permanent" : "extra"})${s.offDay !== null ? ", off " + PS_DAYS[s.offDay] : ""}${lv.length ? ", leave " + lv.map((l) => psShort(l.from) + "–" + psShort(l.to)).join(", ") : ""}`);
+            continue;
+          }
+          if (alt && s.altOff !== alt) { changes.push(`${esc(s.name)}: every-second-week day off → <b>${esc((PS_ALT.find((a) => a[0] === alt) || [, psShort(alt)])[1])}</b>`); s.altOff = alt; }
+          if (off >= 0 && s.offDay !== off) { changes.push(`${esc(s.name)}: day off ${s.offDay === null ? "none" : PS_DAYS[s.offDay]} → <b>${PS_DAYS[off]}</b>`); s.offDay = off; }
+          for (const l of lv) if (!s.leave.some((x) => x.from === l.from && x.to === l.to)) { changes.push(`${esc(s.name)}: <b>leave ${psShort(l.from)} – ${psShort(l.to)}</b> added`); s.leave.push(l); }
+          if (phone && phone.replace(/\D/g, "").slice(-9) !== String(s.phone || "").replace(/\D/g, "").slice(-9)) { changes.push(`${esc(s.name)}: phone → ${esc(phone)}`); s.phone = phone; }
+        }
+      }
+      if (!changes.length) { out.innerHTML = `<div class="warnline ok">Nothing new in ${esc(file.name)} — everything already matches.</div>`; return; }
+      out.innerHTML = `<div class="warnline info"><b>${changes.length} change${changes.length === 1 ? "" : "s"} found in ${esc(file.name)}:</b><div class="ps-changes">${changes.map((c) => `<div>${c}</div>`).join("")}</div>
+        <div class="row" style="gap:6px;margin-top:8px"><button class="btn gold small" id="psOk">Confirm and save</button><button class="btn light small" id="psNo">Cancel</button></div></div>`;
+      $("#psNo").onclick = () => { out.innerHTML = ""; };
+      $("#psOk").onclick = async () => {
+        try { list = (await api("hkstaff", { method: "POST", body: { list: next } })).list; dirty = false; toast(`${changes.length} changes saved`); draw(); }
+        catch (e) { toast(e.message); }
+      };
+    } catch (e) { out.innerHTML = `<div class="warnline red">${esc(e.message)}</div>`; }
+    $("#psFile").value = "";
+  }
+  draw();
+}
+// "Albert/CC", "City Clubs", "Wex/Albert/CC/Bruxelle", "City Club ONLY/Signature" → building names
+const PS_CC = ["City Club", "Harbour View", "City Club Signature", "City Club Reserve", "York", "Plein", "Milner", "Argyle"];
+function psBlds(p, all) {
+  const only = /city club only/i.test(p), out = [];
+  for (const raw of p.toLowerCase().split(/[\/,]/)) {
+    const t = raw.trim(); if (!t) continue;
+    if (t.includes("signature")) out.push("City Club Signature");
+    else if (/^(cc|city ?clubs?)( only)?$/.test(t)) out.push(...(only ? ["City Club", "Harbour View"] : PS_CC));
+    else { const b = all.find((x) => x.toLowerCase().split(/\s+/).some((w) => w.startsWith(t.slice(0, 4)))); if (b) out.push(b); }
+  }
+  return [...new Set(out)].filter((b) => all.includes(b));
+}
+// "Sundays off December" column: its first date (the sheet sometimes swaps day and month) → which every-second-week group
+function psAlt(v) {
+  const cands = [];
+  if (Object.prototype.toString.call(v) === "[object Date]") { const y = v.getFullYear(), m = v.getMonth() + 1, d = v.getDate(); cands.push([y, m, d], [y, d, m]); }
+  else { const m = String(v).match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/); if (m) cands.push([+m[3] < 100 ? 2000 + +m[3] : +m[3], +m[2], +m[1]]); }
+  for (const [y, mo, d] of cands) {
+    if (mo < 1 || mo > 12 || d < 1 || d > 31) continue;
+    const t = new Date(Date.UTC(y, mo - 1, d)), wd = t.getUTCDay();
+    if (wd !== 0 && wd !== 6) continue;
+    // move it to the matching group start (every 14 days from 5/6/12/13 Dec 2026)
+    for (const [a] of PS_ALT.slice(1)) { const diff = Math.round((t - new Date(a + "T00:00:00Z")) / 864e5); if (diff % 14 === 0) return a; }
+    return t.toISOString().slice(0, 10);
+  }
+  return null;
+}
+// "only Sundays", "Available on Tues/Wed/Sat/Sun" → days she can work
+function psOnly(note) {
+  const n = String(note || "").toLowerCase(), m = n.match(/only (\w+)|available on ([a-z\/ ]+)/);
+  if (!m) return null;
+  const words = (m[1] || m[2]).split(/[\/ ,]+/).filter(Boolean);
+  const out = PS_DAYS.map((d, i) => (words.some((w) => w.length >= 3 && d.toLowerCase().startsWith(w.slice(0, 3))) ? i : -1)).filter((i) => i >= 0);
+  return out.length ? out : null;
+}
+// "30/12-05/01" or "10/12-03/01/27" → { from, to } (a date without a year: the coming one)
+function psLeave(s) {
+  const m = s.match(/(\d{1,2})\/(\d{1,2})(?:\/\d{2,4})?\s*-\s*(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?/);
+  if (!m) return [];
+  const [, fd, fm, td, tm, ty] = m.map((x) => (x === undefined ? x : x));
+  const now = new Date(linen.cfg.today + "T12:00:00"), cy = now.getFullYear();
+  let toY = ty ? (+ty < 100 ? 2000 + +ty : +ty) : null, fromY;
+  if (toY) fromY = (+fm < +tm || (+fm === +tm && +fd <= +td)) ? toY : toY - 1;
+  else {
+    fromY = +fm < now.getMonth() + 1 - 6 ? cy + 1 : cy; // months long gone this year are next year
+    toY = (+tm > +fm || (+tm === +fm && +td >= +fd)) ? fromY : fromY + 1;
+  }
+  const iso = (y, mo, d) => `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  return [{ from: iso(fromY, fm, fd), to: iso(toY, tm, td) }];
 }
 
 // ---------- buildings: add one, or untick Active when it is no longer used (its history stays);
