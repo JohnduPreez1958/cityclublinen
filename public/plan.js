@@ -47,7 +47,26 @@ const PLAN_START = 11 * 60, PLAN_END = 17 * 60; // checkouts from 11:00 (after l
 const DAY = PLAN_END - PLAN_START;
 const EMPTY_MIN = 5;          // checking an empty room, walking included
 const MINIS_PER_SLOT = 2;
-const MOVE_MIN = 15;          // walking/driving to the second building
+// which buildings are close (John, Dec 2026): Albert and Wex are next door; Port View and the Braemars are close;
+// City Club, Reserve, York, Plein, Milner and Argyle are close and can be linked to Albert/Wex if required;
+// Hotel Bruxelles is about 2 km away: linked only as a last resort
+const PLAN_AREA = {
+  "Albert": "AW", "Wex": "AW", "Riverlands": "AW",
+  "Port View": "PB", "Braemar": "PB",
+  "City Club & Harbour View": "CC", "City Club Signature": "CC", "City Club Reserve": "CC",
+  "York": "CC", "Plein": "CC", "Milner": "CC", "Argyle": "CC",
+  "Hotel Bruxelles": "BX",
+};
+// 1 = close by, 2 = can be linked if required, 3 = last resort
+function nearness(g1, g2) {
+  const a = PLAN_AREA[g1], b = PLAN_AREA[g2];
+  if (a && a === b && a !== "BX") return 1;
+  if ((a === "AW" && b === "CC") || (a === "CC" && b === "AW")) return 2;
+  return 3;
+}
+const MOVE_BY = { 1: 10, 2: 15, 3: 30 }; // minutes to walk/drive there
+const moveMin = (g1, g2) => (g1 === "Albert" && g2 === "Wex") || (g1 === "Wex" && g2 === "Albert") ? 5 : MOVE_BY[nearness(g1, g2)];
+const MOVE_MIN = 15; // shown in the notes
 const LATEST_MOVE = 14 * 60 + 30; // nobody is sent to another building after this
 const CHECK_IN = 15 * 60;     // rooms with a guest arriving must be done by then
 const FULL_ENOUGH = 60;       // less than this much free time = a full day
@@ -111,15 +130,16 @@ function timeline(parts) {
   let t = PLAN_START;
   const out = [];
   parts.forEach((p, i) => {
-    if (i) t += MOVE_MIN;
+    const leave = t;
+    if (i) t += moveMin(parts[i - 1].group, p.group);
     const start = t;
     const cells = p.cells.map((c) => { const x = { ...c, start: t, end: t + c.min }; t += c.min; return x; });
-    out.push({ group: p.group, start, end: t, cells });
+    out.push({ group: p.group, start, end: t, cells, leave });
   });
   return out;
 }
 // guests arriving: their rooms done by check-in; and nobody moved on late
-const timelineOk = (tl) => tl.every((p, i) => (i === 0 || p.start - MOVE_MIN <= LATEST_MOVE) && p.end <= PLAN_END
+const timelineOk = (tl) => tl.every((p, i) => (i === 0 || p.leave <= LATEST_MOVE) && p.end <= PLAN_END
   && p.cells.every((c) => !(c.kind === "checkout" && c.rooms.some((j) => j.arriving)) || c.end <= CHECK_IN));
 
 function buildPlan(jobs) {
@@ -132,7 +152,8 @@ function buildPlan(jobs) {
   const plans = [...groups.entries()].map(([g, js]) => planGroup(g, js)).filter(Boolean);
   // every housekeeper as a list of parts (one per building)
   let people = plans.flatMap((p) => p.rows.map((r) => [{ group: p.name, cells: r.cells, load: r.load }]));
-  const load = (ps) => ps.reduce((a, p) => a + p.load, 0) + (ps.length - 1) * MOVE_MIN;
+  const load = (ps) => ps.reduce((a, p, i) => a + p.load + (i ? moveMin(ps[i - 1].group, p.group) : 0), 0);
+  const tier = (ps) => ps.reduce((m, p, i) => (i ? Math.max(m, nearness(ps[i - 1].group, p.group)) : m), 1);
   // combine people without a full day: the emptiest first, with the one that fits best
   for (;;) {
     const short = people.map((ps, i) => ({ ps, i, free: DAY - load(ps) })).filter((x) => x.free >= FULL_ENOUGH).sort((a, b) => b.free - a.free);
@@ -142,7 +163,8 @@ function buildPlan(jobs) {
       for (const order of [[...a.ps, ...b.ps], [...b.ps, ...a.ps]]) {
         if (load(order) > DAY || !timelineOk(timeline(order))) continue;
         const left = DAY - load(order);
-        if (!best || left < best.left) best = { a: a.i, b: b.i, order, left };
+        const near = tier(order); // close buildings first; further ones only if nothing closer fits
+        if (!best || near < best.near || (near === best.near && left < best.left)) best = { a: a.i, b: b.i, order, left, near };
       }
     }
     if (!best) break;
