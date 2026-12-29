@@ -140,6 +140,7 @@ function render() {
     state.tab = b.dataset.tab; if (state.tab === "day") linen.sheets = null; // always fresh (new slips from phones)
     render(); window.scrollTo(0, 0);
   }));
+  document.getElementById("app")?.classList.remove("wide");
   if (state.tab !== "floor") clearInterval(prod.timer);
   if (state.tab !== "day") clearInterval(linen.timer);
   if (state.tab === "floor") return renderFloor();
@@ -1233,6 +1234,7 @@ function renderLinenSetup(head) {
         <label class="small-note" style="flex:1">Stay-over linen from<input class="t" type="time" id="stSo" value="${esc((linen.cfg.slipTimes || {}).stayFrom || "15:30")}"></label>
         <label class="small-note" style="flex:1">Turndown linen back by<input class="t" type="time" id="stTd" value="${esc((linen.cfg.slipTimes || {}).turndownBy || "17:00")}"></label></div>
         <p class="muted small-note" style="margin:6px 0 0">Checkout linen must be back by the checkout time; turndown linen, plus any checkout linen still out, by the turndown time.</p></div>
+      <h3>Buildings</h3><div class="card" id="buildingSetup"></div>
       <h3>Laundry machines</h3><div class="card" id="machineSetup"><p class="muted">Loading…</p></div>
       <h3>Staff logins</h3><div class="card" id="staffLogins"><p class="muted">Loading…</p></div>
       <h3>Fresh start — clear all linen still out</h3><div class="card" id="freshStart"><p class="muted">Loading…</p></div>
@@ -1263,6 +1265,7 @@ function renderLinenSetup(head) {
     };
     $("#hPrint").onclick = printPins;
     renderStaffLogins();
+    renderBuildingSetup($("#buildingSetup"));
     renderMachineSetup($("#machineSetup"));
     renderFreshStart($("#freshStart"));
 
@@ -1272,6 +1275,51 @@ function renderLinenSetup(head) {
         linen.cfg = await api("config", { method: "POST", body: { types, housekeepers: hks, slipTimes: { checkoutBy: $("#stCo").value, stayFrom: $("#stSo").value, turndownBy: $("#stTd").value } } });
         toast("Settings saved"); state.tab = "day"; render();
       } catch (e) { $("#sErr").textContent = e.message; }
+    };
+  };
+  draw();
+}
+
+// ---------- buildings: add one, or untick Active when it is no longer used (its history stays);
+// each building's planning details are used by the housekeeper plan (Rooms today → Plan)
+function renderBuildingSetup(box) {
+  const list = (linen.cfg.buildingInfo || linen.cfg.buildings.map((name) => ({ name, active: true }))).map((b) => ({ ...b }));
+  const areas = linen.cfg.areas || {};
+  const draw = () => {
+    box.innerHTML = `${list.map((b, i) => `<div class="bset ${b.active === false ? "off" : ""}">
+        <div class="setrow"><input class="t" data-bn="${i}" value="${esc(b.name)}" maxlength="40" placeholder="Building name" style="flex:2">
+          <input class="t" data-bc="${i}" value="${esc(b.code || "")}" maxlength="4" placeholder="Code" style="max-width:70px" title="Short code on sheets, e.g. ALB">
+          <label class="small-note"><input type="checkbox" data-ba="${i}" ${b.active !== false ? "checked" : ""}> Active</label></div>
+        <div class="setrow small-note">
+          <label>Checkouts per housekeeper<input class="t" type="number" min="1" max="15" data-bmx="${i}" value="${esc(b.max || 6)}" style="max-width:70px"></label>
+          <label>Minutes per checkout<input class="t" type="number" min="10" max="120" step="5" data-bsl="${i}" value="${esc(b.slot || 35)}" style="max-width:70px"></label>
+          <label>Area<select class="t" data-bar="${i}">${Object.entries(areas).map(([k, v]) => `<option value="${k}" ${b.area === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
+          <label>Planned together with<select class="t" data-bw="${i}"><option value="">—</option>${list.filter((x, j) => j !== i && x.name).map((x) => `<option ${b.with === x.name ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
+        </div>
+        <div class="setrow small-note">
+          <label style="flex:1">Supervisor(s)<input class="t" data-bsu="${i}" value="${esc(b.sup || "")}" maxlength="60"></label>
+          <label style="flex:2">Usually works there<input class="t" data-bu="${i}" value="${esc(b.usual || "")}" maxlength="120"></label>
+        </div></div>`).join("")}
+      <button class="btn light small" id="bAdd">+ Add building</button>
+      <p class="muted small-note">A building no longer in use: untick <b>Active</b> — it drops out of the lists and the plan, and its old sheets stay in the reports.
+        A new building's rooms are found in Beds24 when its name is part of the Beds24 property name (e.g. "Tall Tree" in "Tall Tree Apartments").</p>
+      <p id="bErr" style="color:var(--red);min-height:1.2em"></p>
+      <button class="btn gold small" id="bSave">Save buildings</button>`;
+    const sync = () => {
+      const set = (attr, key, f = (x) => x.value) => box.querySelectorAll(`[${attr}]`).forEach((x) => (list[+x.getAttribute(attr)][key] = f(x)));
+      set("data-bn", "name"); set("data-bc", "code"); set("data-ba", "active", (x) => x.checked); set("data-bmx", "max", (x) => +x.value);
+      set("data-bsl", "slot", (x) => +x.value); set("data-bar", "area"); set("data-bw", "with"); set("data-bsu", "sup"); set("data-bu", "usual");
+    };
+    box.querySelectorAll("[data-ba]").forEach((x) => (x.onchange = () => { sync(); draw(); }));
+    $("#bAdd").onclick = () => { sync(); list.push({ name: "", code: "", active: true, max: 6, slot: 35, area: "CC", with: "", sup: "", usual: "" }); draw(); };
+    $("#bSave").onclick = async () => {
+      sync();
+      try {
+        const r = await api("buildings", { method: "POST", body: { list: list.filter((b) => b.name.trim()) } });
+        Object.assign(linen.cfg, r);
+        list.splice(0, list.length, ...r.buildingInfo.map((b) => ({ ...b })));
+        toast("Buildings saved"); draw();
+      } catch (e) { $("#bErr").textContent = e.message; }
     };
   };
   draw();
@@ -2075,8 +2123,75 @@ const rmIns = (j) => j.inspected || j.done;
 const stampTxt = (x, d) => `${esc(x.hm)}${x.day !== d ? " (next day)" : ""} · ${esc(x.by)}`;
 const longDay = (d) => new Date(d + "T12:00:00").toLocaleDateString("en-ZA", { weekday: "long", day: "numeric", month: "long" });
 
+// draft plan laid out like the manual planning sheet (see plan.js)
+function renderPlan(d) {
+  setPlanBuildings(linen.cfg && linen.cfg.buildingInfo);
+  const all = buildPlan(d.jobs);
+  const plans = rooms.building ? all.filter((p) => p.name === rooms.building || p.name.split(" & ").includes(rooms.building)) : all;
+  if (!plans.length) return `<div class="empty">No rooms found in Beds24 for this day.</div>`;
+  const shortB = (g) => ({ "City Club Signature": "Signature", "City Club Reserve": "Reserve", "Hotel Bruxelles": "Bruxelles" })[g] || g;
+  const label = (c, multi) => {
+    const nm = (j) => (multi && j.building !== multi ? (CODES_SHORT[j.building] || j.building) + " " : "") + shortRoom(j);
+    const rs = c.rooms.map(nm).join(" ");
+    return c.kind === "checkout" ? rs : c.kind === "change" ? rs + " TD" : (c.kind === "light" ? "M " : "E ") + rs;
+  };
+  const tags = (cs) => (cs.some((c) => c.rooms.some((j) => j.arriving)) ? ` <span class="pl-arr" title="Guest arriving — ready by ${esc(d.checkIn)}">arr</span>` : "")
+    + (cs.some((c) => c.rooms.some((j) => j.added)) ? ` <span class="pl-new" title="New after ${esc(d.cutoff)}">new</span>` : "");
+  const total = all.reduce((a, p) => a + p.rows.filter((r) => r.parts[0].group === p.name).length, 0);
+  return `<div class="warnline info noprint">A trial plan from Beds24, to check the room split and timing. Housekeepers are numbered — nobody is allocated or messaged.
+      Each person gets checkouts first (guest arriving = <span class="pl-arr">arr</span>, done first), then <b>TD</b> (shared evenly), then <b>M</b> minis (2 per slot). Empty rooms are on the <b>supervisor's</b> line.
+      Someone without a full day in one building is combined with another building, moving no later than 14:30. <b>${total} housekeepers</b> in all.</div>
+    <div class="pl-key noprint"><span class="pl-checkout">checkout</span><span class="pl-change">TD</span><span class="pl-light">mini</span><span class="pl-empty">empty rooms (supervisor)</span><span class="pl-away">other building</span></div>
+    ${plans.map((p) => {
+      const L = p.cfg.slot, cols = p.slots.length;
+      const multi = p.name.includes(" & ") ? p.name.split(" & ")[0] : null;
+      const rowHtml = (r) => {
+        const first = r.parts[0], here = first.group === p.name;
+        const prep = here ? `<td class="pl-prep">common area</td><td class="pl-prep">linen removal</td>` : `<td class="pl-away" colspan="2">at ${esc(shortB(first.group))}</td>`;
+        let skip = 0;
+        const tds = p.slots.map((sl, si) => {
+          if (skip > 0) { skip--; return ""; }
+          const part = r.parts.find((pt) => sl.start + L > pt.start && sl.start < pt.end) || null;
+          if (!part) return `<td></td>`;
+          if (part.group !== p.name) return sl.start <= part.start && part.start < sl.start + L || (sl.start === p.slots[0].start && part.start <= sl.start)
+            ? `<td class="pl-away">${part.start > PLAN_START ? "→ " : ""}${esc(shortB(part.group))}</td>` : `<td class="pl-away"></td>`;
+          const cs = part.cells.filter((c) => c.start >= sl.start && c.start < sl.start + L);
+          if (!cs.length) return sl.start < part.start && part.start < sl.start + L ? `<td class="pl-away">walk</td>` : `<td></td>`;
+          // a 2-bed (two slots long) spans two columns, like on the sheet
+          const span = cs.length === 1 ? Math.min(Math.round(cs[0].min / L), p.slots.length - si) : 1;
+          if (span > 1) skip = span - 1;
+          const beds = cs.length === 1 && cs[0].min > L && cs[0].kind !== "empty" ? ` <small>(${Math.round(cs[0].min / L)} bed)</small>` : "";
+          return `<td class="pl-${cs[0].kind}"${span > 1 ? ` colspan="${span}"` : ""}>${esc(cs.map((c) => label(c, multi)).join(" · "))}${beds}${tags(cs)}</td>`;
+        }).join("");
+        const note = (r.elsewhere.length ? ` <small class="muted">+ ${esc(r.elsewhere.map(shortB).join(", "))}</small>` : "")
+          + (PLAN_END - r.finish >= FULL_ENOUGH ? `<br><span class="pl-free">free from ${pmm(r.finish)} – ask the supervisor</span>` : "");
+        return `<tr><th>Housekeeper ${r.id}${note}</th>${prep}${tds}</tr>`;
+      };
+      const mine = p.rows.filter((r) => r.parts[0].group === p.name).length;
+      return `<section class="card pl-b"><div class="tablewrap"><table class="pl">
+        <thead><tr><th class="pl-name">${esc(p.name)}<br><small>${esc(longDay(d.date))}</small></th><th>9–10</th><th>10:15–11</th>
+          <th colspan="${cols}" class="pl-goal">${p.cfg.max} checkouts · 1 TD per slot · 2 minis per slot · ${L} min slots</th></tr>
+          <tr><th>CLEANERS:</th><th></th><th></th>${p.slots.map((s) => `<th>${s.label}</th>`).join("")}</tr></thead>
+        <tbody>${p.rows.map(rowHtml).join("")}
+          <tr class="pl-sup"><th>SUPERVISOR</th><td colspan="2"><b>${esc(p.cfg.sup || "—")}</b></td>
+            <td colspan="${cols}" class="${p.empties.length ? "pl-empty" : ""}">${p.empties.length ? `Empty rooms to check: ${esc(p.empties.map(shortRoom).join(", "))}${tags(p.empties.map((j) => ({ rooms: [j] })))}` : ""}</td></tr></tbody></table></div>
+        <p class="muted small-note">${p.counts.co} checkouts${p.arrivals ? ` (${p.arrivals} with a guest arriving)` : ""} · ${p.counts.td} TD · ${p.counts.mini} minis · ${p.counts.empty} empty rooms
+          ${p.big.length ? `<br>2-bed (2 slots): ${esc(p.big.map(({ j, beds }) => shortRoom(j) + (beds > 2 ? ` (${beds} bed)` : "")).join(", "))}` : ""}
+          → ${p.rows.length} housekeeper${p.rows.length === 1 ? "" : "s"} here${p.rows.length > mine ? ` (${p.rows.length - mine} coming from another building)` : ""}, finishing ${p.rows.map((r) => pmm(r.finish)).join(", ")}${p.cfg.usual ? ` · usually: ${esc(p.cfg.usual)}` : ""}</p></section>`;
+    }).join("")}
+    <p class="muted small-note">Moves go to a nearby building first (Albert–Wex, Port View–Braemar, City Club area; City Club area and Albert/Wex linked if needed, Riverlands and Port View/Braemar to them if needed), Bruxelles only as a last resort; 5–30 min allowed for the walk or drive. A 2-bed checkout or TD takes two slots: from the Beds24 room type, and at Albert all the 200s except 217.</p>`;
+}
+const CODES_SHORT = { "Harbour View": "HV", "City Club": "CC" };
+// Beds24 room names often start with the building ("Albert 308", "WEX 522"): the sheet only needs the number
+const shortRoom = (j) => {
+  const r = String(j.room || ""), words = [j.building, ...String(j.building || "").split(" ")].filter((w) => w && w.length > 2);
+  for (const w of words.sort((a, b) => b.length - a.length)) if (r.toLowerCase().startsWith(w.toLowerCase() + " ")) return r.slice(w.length + 1).trim() || r;
+  return r;
+};
+
 async function renderRooms(force) {
   const app = $("#app");
+  app.classList.remove("wide");
   clearInterval(rooms.timer);
   rooms.date = rooms.date || linen.cfg.today;
   if (force || !rooms.data || rooms.data.date !== rooms.date) {
@@ -2119,9 +2234,9 @@ async function renderRooms(force) {
       <button class="chip ${d.date === addDays(today, 1) ? "on" : ""}" data-day="${addDays(today, 1)}">Tomorrow</button>
       <input type="date" id="rmDate" class="t" value="${esc(d.date)}" style="max-width:160px">
       <select id="rmBld"><option value="">All buildings</option>${buildings.map((b) => `<option ${rooms.building === b ? "selected" : ""}>${esc(b)}</option>`).join("")}</select>
-      <button class="btn light small" id="rmView">${rooms.view === "list" ? "Report" : "Room list"}</button>
+      <span class="seg">${[["list", "Room list"], ["plan", "Plan (trial)"], ["report", "Report"]].map(([v, t]) => `<button class="chip ${rooms.view === v ? "on" : ""}" data-rmview="${v}">${t}</button>`).join("")}</span>
       <button class="btn light small" id="rmRefresh">Refresh</button><button class="btn light small" id="rmPrint">Print</button></div>
-    <div class="rep-head"><h2 style="margin:0">${rooms.view === "list" ? "Rooms" : "Rooms report"} · ${esc(longDay(d.date))}${rooms.building ? " · " + esc(rooms.building) : ""}</h2></div>
+    <div class="rep-head"><h2 style="margin:0">${rooms.view === "list" ? "Rooms" : rooms.view === "plan" ? "Housekeeper plan (trial)" : "Rooms report"} · ${esc(longDay(d.date))}${rooms.building ? " · " + esc(rooms.building) : ""}</h2></div>
     ${d.warning ? `<div class="warnline red">${esc(d.warning)}</div>` : ""}
     ${d.untracked ? `<div class="warnline info">This day was before room lists were kept — shown from Beds24 as it is now, nothing ticked off.</div>` : d.provisional ? `<div class="warnline amber"><b>Not fixed yet.</b> This list is fixed at ${esc(d.cutoff)} on ${esc(longDay(addDays(d.date, -1)))}. Until then it follows Beds24 as bookings change.</div>`
       : `<div class="warnline info">List fixed at ${esc(hm(d.frozenAt))} on ${esc(longDay(new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Johannesburg" }).format(new Date(d.frozenAt))))}. Beds24 changes after that are marked <b>New</b> or <b>Not needed any more</b>.</div>`}
@@ -2130,7 +2245,10 @@ async function renderRooms(force) {
     ${d.sunday ? `<div class="warnline info">Sunday: no linen changes — they are done on the Saturday.</div>` : ""}
     ${d.saturday ? `<div class="warnline info">Saturday: includes linen changes brought forward from Sunday.</div>` : ""}`;
 
-  if (rooms.view === "report") {
+  if (rooms.view === "plan") {
+    app.innerHTML = head + renderPlan(d);
+    app.classList.add("wide");
+  } else if (rooms.view === "report") {
     const per = buildings.filter((b) => !rooms.building || b === rooms.building).map((b) => {
       const js = live.filter((j) => j.building === b), dn = js.filter((j) => rmSt(j) === "inspected");
       return { b, n: js.length, done: dn.length, wait: js.filter((j) => rmSt(j) === "cleaned").length, left: js.length - dn.length, last: dn.length ? Math.max(...dn.map((j) => rmIns(j).at)) : null,
@@ -2172,7 +2290,7 @@ async function renderRooms(force) {
   document.querySelectorAll("[data-day]").forEach((b) => (b.onclick = () => { rooms.date = b.dataset.day; renderRooms(); window.scrollTo(0, 0); }));
   $("#rmDate").onchange = (e) => { rooms.date = e.target.value || today; renderRooms(); };
   $("#rmBld").onchange = (e) => { rooms.building = e.target.value; renderRooms(); };
-  $("#rmView").onclick = () => { rooms.view = rooms.view === "list" ? "report" : "list"; renderRooms(); };
+  document.querySelectorAll("[data-rmview]").forEach((b) => (b.onclick = () => { rooms.view = b.dataset.rmview; renderRooms(); }));
   $("#rmRefresh").onclick = () => renderRooms(true);
   $("#rmPrint").onclick = () => window.print();
   wireRoomSteps(d, () => renderRooms());
