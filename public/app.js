@@ -1298,6 +1298,12 @@ function renderBuildingSetup(box) {
           <label>Planned together with<select class="t" data-bw="${i}"><option value="">—</option>${list.filter((x, j) => j !== i && x.name).map((x) => `<option ${b.with === x.name ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
         </div>
         <div class="setrow small-note">
+          <label>Pillowcases per bed<input class="t" type="number" min="1" max="8" data-bpi="${i}" value="${esc(b.pillows || 2)}" style="max-width:70px"></label>
+          <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" data-bdt="${i}" ${b.dailyTowels ? "checked" : ""}> Fresh towels every day</label>
+          <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" data-bol="${i}" ${b.ownLaundry ? "checked" : ""}> Own laundry (not in main total)</label>
+          <label style="flex:1">Rooms with 2 single beds<input class="t" data-btw="${i}" value="${esc(b.twins || "")}" maxlength="120" placeholder="e.g. 6, 7"></label>
+        </div>
+        <div class="setrow small-note">
           <label style="flex:1">Supervisor(s)<input class="t" data-bsu="${i}" value="${esc(b.sup || "")}" maxlength="60"></label>
           <label style="flex:2">Usually works there<input class="t" data-bu="${i}" value="${esc(b.usual || "")}" maxlength="120"></label>
         </div></div>`).join("")}
@@ -1309,10 +1315,11 @@ function renderBuildingSetup(box) {
     const sync = () => {
       const set = (attr, key, f = (x) => x.value) => box.querySelectorAll(`[${attr}]`).forEach((x) => (list[+x.getAttribute(attr)][key] = f(x)));
       set("data-bn", "name"); set("data-bc", "code"); set("data-ba", "active", (x) => x.checked); set("data-bmx", "max", (x) => +x.value);
-      set("data-bsl", "slot", (x) => +x.value); set("data-bmi", "mini", (x) => +x.value); set("data-bar", "area"); set("data-bw", "with"); set("data-bsu", "sup"); set("data-bu", "usual");
+      set("data-bsl", "slot", (x) => +x.value); set("data-bmi", "mini", (x) => +x.value);
+      set("data-bpi", "pillows", (x) => +x.value); set("data-bdt", "dailyTowels", (x) => x.checked); set("data-bol", "ownLaundry", (x) => x.checked); set("data-btw", "twins"); set("data-bar", "area"); set("data-bw", "with"); set("data-bsu", "sup"); set("data-bu", "usual");
     };
     box.querySelectorAll("[data-ba]").forEach((x) => (x.onchange = () => { sync(); draw(); }));
-    $("#bAdd").onclick = () => { sync(); list.push({ name: "", code: "", active: true, max: 6, slot: 35, mini: 15, area: "CC", with: "", sup: "", usual: "" }); draw(); };
+    $("#bAdd").onclick = () => { sync(); list.push({ name: "", code: "", active: true, max: 6, slot: 35, mini: 15, pillows: 2, dailyTowels: false, ownLaundry: false, twins: "", area: "CC", with: "", sup: "", usual: "" }); draw(); };
     $("#bSave").onclick = async () => {
       sync();
       try {
@@ -1456,7 +1463,7 @@ async function renderFloor() {
       return `<div class="card mcard free ${lvl}"><div class="mhead"><div><b>${esc(m.id)}</b> · ${esc(m.name)}<div class="muted small-note">Free · ${m.kind === "iron" ? Object.entries(m.cap).map(([k, v]) => `${v} ${pItem(k).toLowerCase()}`).join(" / ") + " per hour" : `${m.minutes} min cycle`}</div>
         ${m.kind === "dry" && washWaiting.length ? `<div class="small-note idlemsg">Free while ${esc(washWaiting.map((x) => x.machine).join(", "))} ${washWaiting.length === 1 ? "has" : "have"} washing waiting — move it here</div>`
           : lvl ? `<div class="small-note idlemsg">Standing empty ${fmtMin(st)} — load it</div>` : ""}</div>
-      <div class="col"><button class="btn gold small" data-start="${m.id}">Start load</button>${m.kind === "wash" || m.kind === "dry" ? `<button class="linkbtn" data-down="${m.id}">Out of order?</button>` : ""}</div></div></div>`;
+      <div class="col"><button class="btn gold small" data-start="${m.id}">${m.kind === "iron" ? "Start ironing" : "Start load"}</button>${m.kind === "wash" || m.kind === "dry" ? `<button class="linkbtn" data-down="${m.id}">Out of order?</button>` : ""}</div></div></div>`;
     }
     const mins = l.minutes || m.minutes || 0;
     const due = mins ? l.startedAt + mins * 6e4 : null, late = due && now > due + slack * 6e4;
@@ -1464,7 +1471,8 @@ async function renderFloor() {
     return `<div class="card mcard ${late ? "late" : "busy"}"><div class="mhead"><div><b>${esc(m.id)}</b> · ${esc(m.name)}
         <div class="small-note">${esc(itemsText(l.items))}${l.finishing ? " · finishing" : ""}</div>
         <div class="muted small-note">Started ${hm(l.startedAt)} by ${esc(l.startedBy)}${!due ? "" : late ? ` · <b class="neg">Ready at ${hm(due)} — waiting to be emptied ${fmtMin(Math.round((now - due) / 6e4))}</b>` : ` · ready about ${hm(due)}`}</div></div>
-      ${due && now >= due ? `<div class="col"><button class="btn gold small" data-start="${m.id}">Load again</button><button class="linkbtn" data-finish="${l.key}">Emptied only</button></div>` : ""}</div>
+      ${m.kind === "iron" ? `<div class="col"><button class="btn gold small" data-nextbin="${m.id}">Next bin</button><button class="btn green small" data-finish="${l.key}">Last bin done</button></div>`
+        : due && now >= due ? `<div class="col"><button class="btn gold small" data-start="${m.id}">Load again</button><button class="linkbtn" data-finish="${l.key}">Emptied only</button></div>` : ""}</div>
       <div class="pbar"><span style="width:${pct}%"></span></div></div>`;
   };
   const groups = ["wash", "line", "dry", "iron"].map((k) => [k, prod.cfg.machines.filter((m) => m.kind === k)]).filter(([, ms]) => ms.length);
@@ -1480,7 +1488,8 @@ async function renderFloor() {
     ${washWaiting.length && freeDryers.length ? `<p class="warnline red"><b>Wet linen waiting:</b> ${esc(washWaiting.map((x) => x.machine).join(", "))} finished while ${freeDryers.length} dryer${freeDryers.length === 1 ? " is" : "s are"} free — move it to a dryer.</p>` : ""}
     ${dryLines ? `<p class="warnline green">${dryLines} batch${dryLines === 1 ? " has" : "es have"} been on the line long enough — take ${dryLines === 1 ? "it" : "them"} down and finish in a dryer.</p>` : ""}
     ${groups.map(([k, ms]) => `<h3>${KIND_LABEL[k]}</h3>${ms.map(card).join("")}`).join("")}`;
-  app.querySelectorAll("[data-start]").forEach((b) => (b.onclick = () => loadForm(pMachine(b.dataset.start))));
+  app.querySelectorAll("[data-start]").forEach((b) => (b.onclick = () => { const m = pMachine(b.dataset.start); m.kind === "iron" && !m.multi ? binPicker(m, false) : loadForm(m); }));
+  app.querySelectorAll("[data-nextbin]").forEach((b) => (b.onclick = () => binPicker(pMachine(b.dataset.nextbin), true)));
   const setStatus = async (id, body) => { try { await api(`prod/machines/${id}/status`, { method: "POST", body }); $("#sheet").classList.add("hidden"); renderFloor(); } catch (e) { toast(e.message); } };
   app.querySelectorAll("[data-up]").forEach((b) => (b.onclick = () => setStatus(b.dataset.up, { down: false })));
   app.querySelectorAll("[data-down]").forEach((b) => (b.onclick = () => openSheet(`<h2>${esc(b.dataset.down)} out of order</h2>
@@ -1492,6 +1501,31 @@ async function renderFloor() {
   prod.timer = setInterval(() => { if (state.tab === "floor" && $("#sheet").classList.contains("hidden")) renderFloor(); }, 60000);
 }
 
+// ironing bin by bin: one tap starts a bin of one item, filled to the standard (10 sheets, 6 covers, 60 pillowcases);
+// starting the next bin marks the one before as done, so each bin's own time is kept and compared with the standard
+function binPicker(m, next) {
+  const bin = m.bin || {}, opts = prod.cfg.items.filter((i) => bin[i.id]);
+  if (!opts.length) return loadForm(m);
+  const stdMin = (id, q) => (m.cap[id] ? Math.round((q / m.cap[id]) * 60) : null);
+  openSheet(`<h2>${next ? "Next bin" : "Start ironing"} · ${esc(m.name)}</h2>
+    <p class="muted">${next ? "The bin being ironed now is marked as done when you start the next one." : "Tap what is in the bin."}</p>
+    ${opts.map((i) => `<div class="binrow"><button class="btn gold binbtn" data-item="${i.id}">${esc(i.name)}<br><small>bin of ${bin[i.id]}${stdMin(i.id, bin[i.id]) ? ` · ${stdMin(i.id, bin[i.id])} min` : ""}</small></button>
+      <label class="small-note">Not a full bin?<input type="number" inputmode="numeric" min="1" max="999" class="t" id="bq_${i.id}" placeholder="${bin[i.id]}"></label></div>`).join("")}
+    <p id="bErr2" style="color:var(--red);min-height:1.2em"></p>
+    <div class="row"><button class="btn light" data-close>Cancel</button><button class="btn light" id="bMixed">Mixed batch instead</button></div>`, (s) => {
+    s.querySelector("#bMixed").onclick = () => { $("#sheet").classList.add("hidden"); loadForm(m); };
+    s.querySelectorAll("[data-item]").forEach((b) => (b.onclick = async () => {
+      const id = b.dataset.item, q = +(s.querySelector("#bq_" + id).value || bin[id]);
+      b.disabled = true;
+      try {
+        await api("prod/loads", { method: "POST", body: { machine: m.id, items: { [id]: q }, bin: true, next: !!next } });
+        toast(`${next ? "Next bin" : "Bin"} started: ${q} ${pItem(id).toLowerCase()}${stdMin(id, q) ? ` · about ${stdMin(id, q)} min` : ""}`);
+        $("#sheet").classList.add("hidden"); renderFloor();
+      } catch (e) { s.querySelector("#bErr2").textContent = e.message; b.disabled = false; }
+    }));
+  });
+}
+
 function loadForm(m) {
   const iron = m.kind === "iron";
   const items = m.kind === "line" || (iron && !Object.keys(m.cap).length) ? prod.cfg.items : prod.cfg.items.filter((i) => m.cap[i.id]);
@@ -1499,8 +1533,11 @@ function loadForm(m) {
     <p class="muted">${esc(m.name)}${m.kind === "line" ? ` · about ${Math.round(m.minutes / 6) / 10} h, then ${m.finishMinutes || prod.cfg.machines.find((x) => x.kind === "dry")?.finishMinutes || 20} min in a dryer` : iron ? "" : ` · ${m.minutes} min`}</p>
     ${m.kind === "dry" || m.kind === "line" ? fromField(m) : ""}
     <label class="f">What is in it</label>
-    <div class="qgrid">${items.map((i) => `<label class="qrow"><span>${esc(i.name)}${m.cap[i.id] ? `<br><small class="muted">${iron ? `${m.cap[i.id]} per hour` : `full load ${m.cap[i.id]}`}</small>` : ""}</span>
-      <input type="number" inputmode="numeric" min="0" max="999" class="t q" id="ld_${i.id}" placeholder="0"></label>`).join("")}</div>
+    <div class="qgrid">${items.map((i) => { const bin = iron && m.bin && m.bin[i.id];
+      return `<label class="qrow"><span>${esc(i.name)}${m.cap[i.id] ? `<br><small class="muted">${iron ? `${m.cap[i.id]} per hour` : `full load ${m.cap[i.id]}`}</small>` : ""}
+        ${bin ? `<br><small class="muted">Full bin ${bin}${m.cap[i.id] ? ` ≈ ${Math.round((bin / m.cap[i.id]) * 60)} min` : ""}</small>` : ""}</span>
+      <input type="number" inputmode="numeric" min="0" max="999" class="t q" id="ld_${i.id}" placeholder="0">
+      ${bin ? `<button type="button" class="btn light small" data-bin="${i.id}">+1 bin</button>` : ""}</label>`; }).join("")}</div>
     ${iron && Object.keys(m.cap).length ? `<p class="muted" id="ldTime" style="margin-top:8px"></p>` : ""}
     ${m.kind === "line" || iron ? "" : `<div class="fillbox"><span>How full</span><div class="pbar"><span id="ldBar" style="width:0%"></span></div><b id="ldPct">0%</b></div>`}
     ${m.kind === "dry" ? `<label class="small-note" style="display:block;margin-top:8px"><input type="checkbox" id="ldFin"> Finishing: these came off the drying lines (${m.finishMinutes || 20} min)</label>` : ""}
@@ -1510,8 +1547,9 @@ function loadForm(m) {
     const read = () => Object.fromEntries(items.map((i) => [i.id, +(s.querySelector("#ld_" + i.id).value || 0)]));
     const upd = () => {
       if (iron && s.querySelector("#ldTime")) {
-        const mins = Math.round(Object.entries(read()).reduce((a, [k, v]) => a + (m.cap[k] ? v / m.cap[k] : 0), 0) * 60);
-        s.querySelector("#ldTime").textContent = mins ? `At the normal rate this takes about ${mins} min.` : "";
+        const q = read(), mins = Math.round(Object.entries(q).reduce((a, [k, v]) => a + (m.cap[k] ? v / m.cap[k] : 0), 0) * 60);
+        const bins = m.bin ? Object.entries(q).reduce((a, [k, v]) => a + (m.bin[k] ? v / m.bin[k] : 0), 0) : 0;
+        s.querySelector("#ldTime").textContent = mins ? `${bins ? `${Math.round(bins * 10) / 10} bin${Math.round(bins * 10) === 10 ? "" : "s"} · ` : ""}At the normal rate this takes about ${mins} min — done about ${hm(Date.now() + mins * 6e4)}.` : "";
       }
       if (m.kind === "line" || iron) return;
       const q = read(), f = Object.entries(q).reduce((a, [k, v]) => a + (m.cap[k] ? v / m.cap[k] : 0), 0), pct = Math.round(f * 100);
@@ -1520,6 +1558,12 @@ function loadForm(m) {
       s.querySelector("#ldPct").textContent = pct + "%" + (pct > 105 ? " — too full" : pct && pct < 70 ? " — half empty" : "");
     };
     s.querySelectorAll(".qgrid input").forEach((x) => (x.oninput = upd));
+    // ironing: one tap adds a full bin of that item (filled to the standard)
+    s.querySelectorAll("[data-bin]").forEach((b) => (b.onclick = (e) => {
+      e.preventDefault();
+      const x = s.querySelector("#ld_" + b.dataset.bin);
+      x.value = (+x.value || 0) + m.bin[b.dataset.bin]; x.dataset.typed = 1; upd();
+    }));
     // picking a washer fills in what was in it; picking a batch from the lines ticks "finishing"
     const pickFrom = () => {
       const r = s.querySelector("[name=ldFrom]:checked"), src = r && [...prod.running, ...(prod.recentWash || [])].find((l) => l.key === r.value);
@@ -1602,8 +1646,20 @@ async function renderShift() {
     const ls = ironed.filter((l) => l.machine === m.id && l.endedAt);
     const hours = ls.reduce((a, l) => a + (l.endedAt - l.startedAt), 0) / 36e5;
     const target = ls.filter((l) => l.minutes).reduce((a, l) => a + l.minutes, 0) / 60, actual = ls.filter((l) => l.minutes).reduce((a, l) => a + (l.endedAt - l.startedAt), 0) / 36e5;
-    return { m, n: ls.length, pieces: sum(ls), hours, perHour: hours ? Math.round(sum(ls) / hours) : 0, pace: actual ? Math.round((target / actual) * 100) : null };
+    const per = {}; for (const l of ls) for (const [k, v] of Object.entries(l.items || {})) per[k] = (per[k] || 0) + v;
+    // bins ironed one by one: actual minutes per bin against the standard for the same number of pieces
+    const binsBy = {};
+    for (const l of ls.filter((x) => x.bin)) {
+      const [k, q] = Object.entries(l.items || {})[0] || [];
+      if (!k) continue;
+      const b = (binsBy[k] = binsBy[k] || { n: 0, pieces: 0, actual: 0, std: 0 });
+      b.n++; b.pieces += q; b.actual += (l.endedAt - l.startedAt) / 6e4; b.std += l.minutes || 0;
+    }
+    const bins = m.bin ? Object.entries(per).reduce((a, [k, v]) => a + (m.bin[k] ? v / m.bin[k] : 0), 0) : 0;
+    return { m, n: ls.length, pieces: sum(ls), per, bins, binsBy, hours, perHour: hours ? Math.round(sum(ls) / hours) : 0, pace: actual ? Math.round((target / actual) * 100) : null };
   }).filter((r) => r.n || r.m.id === "I01");
+  // the items that went through the ironers this shift (sheets, covers, pillowcases …), each in its own column
+  const ironItems = prod.cfg.items.filter((i) => ironRows.some((r) => r.per[i.id]) || prod.cfg.machines.some((m) => m.kind === "iron" && (m.bin || {})[i.id]));
   const rows = prod.cfg.machines.filter((m) => m.kind === "wash" || m.kind === "dry").map((m) => {
     const ls = loads.filter((l) => l.machine === m.id);
     const busy = ls.reduce((a, l) => a + ((l.endedAt || Math.min(now, l.startedAt + (l.minutes || m.minutes) * 6e4)) - l.startedAt), 0) / 6e4;
@@ -1666,10 +1722,15 @@ async function renderShift() {
     ${live ? `<p class="muted small-note">This shift is still running — the figures grow as loads are recorded.</p>` : ""}
     <p class="muted small-note">Possible = how many full cycles fit in 8 hours. Avg full = how full the loads were, against the full-load sizes in Settings (orange under 70%). Standing empty (washers only — dryers wait for the washers) and waiting to be emptied count only the time beyond the ${prod.cfg.slack || 10} minutes allowed to empty and reload (Settings).</p>
     <h3>Ironing</h3>
-    <div class="tablewrap"><table class="lntable"><thead><tr><th></th><th>Batches</th><th>Pieces</th><th>Hours</th><th>Per hour</th><th>Pace</th></tr></thead>
-      <tbody>${ironRows.map((r) => `<tr><td>${esc(r.m.name)}</td><td>${r.n}</td><td>${r.pieces}</td><td>${r.hours.toFixed(1)}</td><td>${r.perHour}</td>
+    <div class="tablewrap"><table class="lntable"><thead><tr><th></th><th>Batches</th><th>Bins</th>${ironItems.map((i) => `<th>${esc(i.name)}</th>`).join("")}<th>Pieces</th><th>Hours</th><th>Per hour</th><th>Pace</th></tr></thead>
+      <tbody>${ironRows.map((r) => `<tr><td>${esc(r.m.name)}</td><td>${r.n}</td><td>${r.bins ? Math.round(r.bins * 10) / 10 : "–"}</td>${ironItems.map((i) => `<td>${r.per[i.id] || ""}</td>`).join("")}<td>${r.pieces}</td><td>${r.hours.toFixed(1)}</td><td>${r.perHour}</td>
         <td class="${r.pace !== null && r.pace < 80 ? "slipoff" : ""}">${r.pace === null ? "–" : r.pace + "%"}</td></tr>`).join("")}</tbody></table></div>
-    <p class="muted small-note">Pace = time it should take at the normal rate (e.g. 20 covers, 25 sheets or 60 pillowcases an hour) against the time it took. 100% = on target; orange under 80%.</p>
+    ${ironRows.some((r) => Object.keys(r.binsBy).length) ? `<h3>Ironing bin by bin</h3>
+    <div class="tablewrap"><table class="lntable"><thead><tr><th></th><th>Item</th><th>Bins</th><th>Pieces</th><th>Average per bin</th><th>Standard per bin</th><th>Pace</th></tr></thead>
+      <tbody>${ironRows.flatMap((r) => Object.entries(r.binsBy).map(([k, b]) => { const pace = b.actual ? Math.round((b.std / b.actual) * 100) : null;
+        return `<tr><td>${esc(r.m.name)}</td><td>${esc(pItem(k))}</td><td>${b.n}</td><td>${b.pieces}</td><td>${Math.round(b.actual / b.n)} min</td><td>${Math.round(b.std / b.n)} min</td>
+          <td class="${pace !== null && pace < 80 ? "slipoff" : ""}">${pace === null ? "–" : pace + "%"}</td></tr>`; })).join("")}</tbody></table></div>` : ""}
+    <p class="muted small-note">Bins = full bins to the standard (10 sheets, 6 covers or 60 pillowcases). Pace = time it should take at the normal rate (e.g. 20 covers, 25 sheets or 60 pillowcases an hour) against the time it took. 100% = on target; orange under 80%.</p>
     <h3>By person</h3>
     ${Object.keys(people).length ? `<div class="tablewrap"><table class="lntable"><thead><tr><th></th><th>Loads in</th><th>Loads out</th><th>Pieces washed</th><th>Pieces dried</th><th>First – last</th><th>Longest with nothing recorded</th></tr></thead>
       <tbody>${Object.entries(people).sort((a, b) => b[1].gap - a[1].gap).map(([k, p]) => `<tr class="${p.gap > 90 ? "rowbad" : p.gap > 60 ? "rowwarn" : ""}"><td>${esc(k)}</td><td>${p.loads}</td><td>${p.emptied}</td><td>${p.washed}</td><td>${p.dried}</td>
@@ -1711,7 +1772,8 @@ async function renderMachineSetup(box) {
         ${m.kind === "iron" ? "" : `<span class="rin" style="flex:0 0 ${m.kind === "line" ? 150 : 110}px"><input class="t" data-mm="${i}" type="number" min="10" max="${m.kind === "line" ? 1440 : 300}" value="${m.minutes}"> min${m.kind === "line" ? " on line" : ""}</span>`}
         ${m.kind === "dry" ? `<span class="rin" style="flex:0 0 150px"><input class="t" data-mf="${i}" type="number" min="5" max="120" value="${m.finishMinutes || 20}"> min finish</span>` : ""}
         <button class="btn light small" data-mx="${i}" title="Remove">✕</button></div>
-        ${m.kind === "line" ? "" : `${m.kind === "iron" ? `<p class="muted small-note" style="margin:4px 0">Pieces per hour (leave empty if there is no normal rate)</p>` : ""}<div class="capgrid">${items.map((it) => `<label><span>${esc(it.name)}</span><input class="t" type="number" min="0" max="999" data-mc="${i}:${esc(it.id)}" value="${m.cap[it.id] || ""}" placeholder="–"></label>`).join("")}</div>`}</div>`).join("")}
+        ${m.kind === "line" ? "" : `${m.kind === "iron" ? `<p class="muted small-note" style="margin:4px 0">Pieces per hour (leave empty if there is no normal rate)</p>` : ""}<div class="capgrid">${items.map((it) => `<label><span>${esc(it.name)}</span><input class="t" type="number" min="0" max="999" data-mc="${i}:${esc(it.id)}" value="${m.cap[it.id] || ""}" placeholder="–"></label>`).join("")}</div>`}
+        ${m.kind === "iron" ? `<p class="muted small-note" style="margin:6px 0 4px">Full bin (filled to the standard)</p><div class="capgrid">${items.map((it) => `<label><span>${esc(it.name)}</span><input class="t" type="number" min="0" max="999" data-mb="${i}:${esc(it.id)}" value="${(m.bin || {})[it.id] || ""}" placeholder="–"></label>`).join("")}</div>` : ""}</div>`).join("")}
       <button class="btn light small" id="mAdd">+ Add machine</button>
       <label class="f" for="mSlack" style="margin-top:12px">Minutes allowed to empty and reload a washer or dryer</label>
       <input id="mSlack" class="t" type="number" min="2" max="60" value="${prod.cfg.slack || 10}" style="max-width:100px">
@@ -1728,6 +1790,7 @@ async function renderMachineSetup(box) {
       box.querySelectorAll("[data-mm]").forEach((x) => (ms[+x.dataset.mm].minutes = +x.value));
       box.querySelectorAll("[data-mf]").forEach((x) => (ms[+x.dataset.mf].finishMinutes = +x.value));
       box.querySelectorAll("[data-mc]").forEach((x) => { const [i, k] = x.dataset.mc.split(":"); ms[+i].cap[k] = +x.value || 0; });
+      box.querySelectorAll("[data-mb]").forEach((x) => { const [i, k] = x.dataset.mb.split(":"); ms[+i].bin = ms[+i].bin || {}; ms[+i].bin[k] = +x.value || 0; });
       box.querySelectorAll("[data-in]").forEach((x) => (items[+x.dataset.in].name = x.value));
     };
     box.querySelectorAll("[data-mk]").forEach((x) => (x.onchange = () => { sync(); draw(); }));
@@ -2124,71 +2187,8 @@ const rmIns = (j) => j.inspected || j.done;
 const stampTxt = (x, d) => `${esc(x.hm)}${x.day !== d ? " (next day)" : ""} · ${esc(x.by)}`;
 const longDay = (d) => new Date(d + "T12:00:00").toLocaleDateString("en-ZA", { weekday: "long", day: "numeric", month: "long" });
 
-// draft plan laid out like the manual planning sheet (see plan.js)
-function renderPlan(d) {
-  setPlanBuildings(linen.cfg && linen.cfg.buildingInfo);
-  const all = buildPlan(d.jobs);
-  const plans = rooms.building ? all.filter((p) => p.name === rooms.building || p.name.split(" & ").includes(rooms.building)) : all;
-  if (!plans.length) return `<div class="empty">No rooms found in Beds24 for this day.</div>`;
-  const shortB = (g) => ({ "City Club Signature": "Signature", "City Club Reserve": "Reserve", "Hotel Bruxelles": "Bruxelles" })[g] || g;
-  const label = (c, multi) => {
-    const nm = (j) => (multi && j.building !== multi ? (CODES_SHORT[j.building] || j.building) + " " : "") + shortRoom(j);
-    const rs = c.rooms.map(nm).join(" ");
-    return c.kind === "checkout" ? rs : c.kind === "change" ? rs + " TD" : (c.kind === "light" ? "M " : "E ") + rs;
-  };
-  const tags = (cs) => (cs.some((c) => c.rooms.some((j) => j.arriving)) ? ` <span class="pl-arr" title="Guest arriving — ready by ${esc(d.checkIn)}">arr</span>` : "")
-    + (cs.some((c) => c.rooms.some((j) => j.added)) ? ` <span class="pl-new" title="New after ${esc(d.cutoff)}">new</span>` : "");
-  const total = all.reduce((a, p) => a + p.rows.filter((r) => r.parts[0].group === p.name).length, 0);
-  return `<div class="warnline info noprint">A trial plan from Beds24, to check the room split and timing. Housekeepers are numbered — nobody is allocated or messaged.
-      Each person gets checkouts first (guest arriving = <span class="pl-arr">arr</span>, done first), then <b>TD</b> (shared evenly), then <b>M</b> minis (15 min each, 10 at City Club — as set per building). Empty rooms are on the <b>supervisor's</b> line.
-      Someone without a full day in one building is combined with another building, moving no later than 14:30. <b>${total} housekeepers</b> in all.</div>
-    <div class="pl-key noprint"><span class="pl-checkout">checkout</span><span class="pl-change">TD</span><span class="pl-light">mini</span><span class="pl-empty">empty rooms (supervisor)</span><span class="pl-away">other building</span></div>
-    ${plans.map((p) => {
-      const L = p.cfg.slot, cols = p.slots.length;
-      const multi = p.name.includes(" & ") ? p.name.split(" & ")[0] : null;
-      const rowHtml = (r) => {
-        const first = r.parts[0], here = first.group === p.name;
-        const prep = here ? `<td class="pl-prep">common area</td><td class="pl-prep">linen removal</td>` : `<td class="pl-away" colspan="2">at ${esc(shortB(first.group))}</td>`;
-        let skip = 0;
-        const tds = p.slots.map((sl, si) => {
-          if (skip > 0) { skip--; return ""; }
-          const part = r.parts.find((pt) => sl.start + L > pt.start && sl.start < pt.end) || null;
-          if (!part) return `<td></td>`;
-          if (part.group !== p.name) return sl.start <= part.start && part.start < sl.start + L || (sl.start === p.slots[0].start && part.start <= sl.start)
-            ? `<td class="pl-away">${part.start > PLAN_START ? "→ " : ""}${esc(shortB(part.group))}</td>` : `<td class="pl-away"></td>`;
-          const cs = part.cells.filter((c) => c.start >= sl.start && c.start < sl.start + L);
-          if (!cs.length) return sl.start < part.start && part.start < sl.start + L ? `<td class="pl-away">walk</td>` : `<td></td>`;
-          // a 2-bed (two slots long) spans two columns, like on the sheet
-          const span = cs.length === 1 ? Math.min(Math.round(cs[0].min / L), p.slots.length - si) : 1;
-          if (span > 1) skip = span - 1;
-          const beds = cs.length === 1 && cs[0].min > L && cs[0].kind !== "empty" ? ` <small>(${Math.round(cs[0].min / L)} bed)</small>` : "";
-          return `<td class="pl-${cs[0].kind}"${span > 1 ? ` colspan="${span}"` : ""}>${esc(cs.map((c) => label(c, multi)).join(" · "))}${beds}${tags(cs)}</td>`;
-        }).join("");
-        const note = (r.elsewhere.length ? ` <small class="muted">+ ${esc(r.elsewhere.map(shortB).join(", "))}</small>` : "")
-          + (PLAN_END - r.finish >= FULL_ENOUGH ? `<br><span class="pl-free">free from ${pmm(r.finish)} – ask the supervisor</span>` : "");
-        return `<tr><th>Housekeeper ${r.id}${note}</th>${prep}${tds}</tr>`;
-      };
-      const mine = p.rows.filter((r) => r.parts[0].group === p.name).length;
-      return `<section class="card pl-b"><div class="tablewrap"><table class="pl">
-        <thead><tr><th class="pl-name">${esc(p.name)}<br><small>${esc(longDay(d.date))}</small></th><th>9–10</th><th>10:15–11</th>
-          <th colspan="${cols}" class="pl-goal">${p.cfg.max} checkouts · 1 TD per slot · minis ${p.cfg.mini || 15} min · ${L} min slots</th></tr>
-          <tr><th>CLEANERS:</th><th></th><th></th>${p.slots.map((s) => `<th>${s.label}</th>`).join("")}</tr></thead>
-        <tbody>${p.rows.map(rowHtml).join("")}
-          <tr class="pl-sup"><th>SUPERVISOR</th><td colspan="2"><b>${esc(p.cfg.sup || "—")}</b></td>
-            <td colspan="${cols}" class="${p.empties.length ? "pl-empty" : ""}">${p.empties.length ? `Empty rooms to check: ${esc(p.empties.map(shortRoom).join(", "))}${tags(p.empties.map((j) => ({ rooms: [j] })))}` : ""}</td></tr></tbody></table></div>
-        <p class="muted small-note">${p.counts.co} checkouts${p.arrivals ? ` (${p.arrivals} with a guest arriving)` : ""} · ${p.counts.td} TD · ${p.counts.mini} minis · ${p.counts.empty} empty rooms
-          ${p.big.length ? `<br>2-bed (2 slots): ${esc(p.big.map(({ j, beds }) => shortRoom(j) + (beds > 2 ? ` (${beds} bed)` : "")).join(", "))}` : ""}
-          → ${p.rows.length} housekeeper${p.rows.length === 1 ? "" : "s"} here${p.rows.length > mine ? ` (${p.rows.length - mine} coming from another building)` : ""}, finishing ${p.rows.map((r) => pmm(r.finish)).join(", ")}${p.cfg.usual ? ` · usually: ${esc(p.cfg.usual)}` : ""}</p></section>`;
-    }).join("")}
-    <p class="muted small-note">Moves go to a nearby building first (Albert–Wex, Port View–Braemar, City Club area; City Club area and Albert/Wex linked if needed, Riverlands and Port View/Braemar to them if needed), Bruxelles only as a last resort; 5–30 min allowed for the walk or drive. A 2-bed checkout or TD takes two slots: from the Beds24 room type, and at Albert all the 200s except 217.</p>`;
-}
-const CODES_SHORT = { "Harbour View": "HV", "City Club": "CC" };
-// Beds24 room names often start with the building ("Albert 308", "WEX 522"): the sheet only needs the number
-const shortRoom = (j) => {
-  const r = String(j.room || ""), words = [j.building, ...String(j.building || "").split(" ")].filter((w) => w && w.length > 2);
-  for (const w of words.sort((a, b) => b.length - a.length)) if (r.toLowerCase().startsWith(w.toLowerCase() + " ")) return r.slice(w.length + 1).trim() || r;
-  return r;
-};
+// draft plan laid out like the manual planning sheet (drawn by plan.js, shared with the staff page /team)
+function renderPlan(d) { return renderPlanHTML(d, { building: rooms.building, buildingInfo: linen.cfg && linen.cfg.buildingInfo }); }
 
 async function renderRooms(force) {
   const app = $("#app");
@@ -2201,6 +2201,8 @@ async function renderRooms(force) {
       rooms.data = await api("rooms?date=" + rooms.date);
       // yesterday's unfinished rooms are shown on today's list until someone deals with them
       rooms.prev = rooms.date === linen.cfg.today ? await api("rooms?date=" + addDays(rooms.date, -1)).catch(() => null) : null;
+      // who has said (on the staff page) they can't come in or will be late
+      rooms.absence = state.user.role === "manager" ? (await api("absence?date=" + rooms.date).catch(() => ({ list: [] }))).list : [];
     } catch (e) { app.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
     if (state.tab !== "rooms") return;
   }
@@ -2235,9 +2237,10 @@ async function renderRooms(force) {
       <button class="chip ${d.date === addDays(today, 1) ? "on" : ""}" data-day="${addDays(today, 1)}">Tomorrow</button>
       <input type="date" id="rmDate" class="t" value="${esc(d.date)}" style="max-width:160px">
       <select id="rmBld"><option value="">All buildings</option>${buildings.map((b) => `<option ${rooms.building === b ? "selected" : ""}>${esc(b)}</option>`).join("")}</select>
-      <span class="seg">${[["list", "Room list"], ["plan", "Plan (trial)"], ["report", "Report"]].map(([v, t]) => `<button class="chip ${rooms.view === v ? "on" : ""}" data-rmview="${v}">${t}</button>`).join("")}</span>
+      <span class="seg">${[["list", "Room list"], ["plan", "Plan (trial)"], ["linen", "Linen needed"], ["report", "Report"]].map(([v, t]) => `<button class="chip ${rooms.view === v ? "on" : ""}" data-rmview="${v}">${t}</button>`).join("")}</span>
       <button class="btn light small" id="rmRefresh">Refresh</button><button class="btn light small" id="rmPrint">Print</button></div>
-    <div class="rep-head"><h2 style="margin:0">${rooms.view === "list" ? "Rooms" : rooms.view === "plan" ? "Housekeeper plan (trial)" : "Rooms report"} · ${esc(longDay(d.date))}${rooms.building ? " · " + esc(rooms.building) : ""}</h2></div>
+    <div class="rep-head"><h2 style="margin:0">${rooms.view === "list" ? "Rooms" : rooms.view === "plan" ? "Housekeeper plan (trial)" : rooms.view === "linen" ? "Linen needed" : "Rooms report"} · ${esc(longDay(d.date))}${rooms.building ? " · " + esc(rooms.building) : ""}</h2></div>
+    ${(rooms.absence || []).length ? `<div class="warnline amber"><b>From the staff page:</b> ${rooms.absence.map((a) => `${esc(a.name)} — ${a.kind === "late" ? `late, there at ${esc(a.at)}` : "not coming in"} (${esc(a.reason)}${a.note ? ": " + esc(a.note) : ""}; sent ${esc(a.sent.hm)}${a.sent.day !== d.date ? " the day before" : ""})`).join(" · ")}</div>` : ""}
     ${d.warning ? `<div class="warnline red">${esc(d.warning)}</div>` : ""}
     ${d.untracked ? `<div class="warnline info">This day was before room lists were kept — shown from Beds24 as it is now, nothing ticked off.</div>` : d.provisional ? `<div class="warnline amber"><b>Not fixed yet.</b> This list is fixed at ${esc(d.cutoff)} on ${esc(longDay(addDays(d.date, -1)))}. Until then it follows Beds24 as bookings change.</div>`
       : `<div class="warnline info">List fixed at ${esc(hm(d.frozenAt))} on ${esc(longDay(new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Johannesburg" }).format(new Date(d.frozenAt))))}. Beds24 changes after that are marked <b>New</b> or <b>Not needed any more</b>.</div>`}
@@ -2246,7 +2249,9 @@ async function renderRooms(force) {
     ${d.sunday ? `<div class="warnline info">Sunday: no linen changes — they are done on the Saturday.</div>` : ""}
     ${d.saturday ? `<div class="warnline info">Saturday: includes linen changes brought forward from Sunday.</div>` : ""}`;
 
-  if (rooms.view === "plan") {
+  if (rooms.view === "linen") {
+    app.innerHTML = head + renderLinenHTML(d, { building: rooms.building, buildingInfo: linen.cfg && linen.cfg.buildingInfo });
+  } else if (rooms.view === "plan") {
     app.innerHTML = head + renderPlan(d);
     app.classList.add("wide");
   } else if (rooms.view === "report") {

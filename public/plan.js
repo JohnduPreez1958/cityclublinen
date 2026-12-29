@@ -18,11 +18,11 @@ let PLAN_BUILDINGS = {
   "City Club":           { slot: 30, max: 7, mini: 10, sup: "Shanaaz", usual: "Nathalie, Carmen", group: "City Club & Harbour View" },
   "Harbour View":        { slot: 30, max: 7, mini: 10, sup: "Shanaaz", group: "City Club & Harbour View" },
   "City Club Signature": { slot: 30, max: 7, sup: "Shanaaz", usual: "Dalia" },
-  "Hotel Bruxelles":     { slot: 45, max: 6, sup: "", usual: "Neema" },
+  "Hotel Bruxelles":     { slot: 45, max: 6, sup: "", usual: "Neema", pillows: 4, dailyTowels: true, ownLaundry: true },
   "Port View":           { slot: 35, max: 6, sup: "Meriam/Heather", usual: "Neema" },
-  "Braemar":             { slot: 35, max: 6, sup: "Meriam/Heather" },
+  "Braemar":             { slot: 35, max: 6, sup: "Meriam/Heather", twins: "6, 7" },
   "Argyle":              { slot: 30, max: 7, sup: "Sihle", usual: "Dalia" },
-  "City Club Reserve":   { slot: 30, max: 7, sup: "Sihle", usual: "Apoline, Bijoux" },
+  "City Club Reserve":   { slot: 30, max: 7, sup: "Sihle", usual: "Apoline, Bijoux", pillows: 4, dailyTowels: true },
   "Milner":              { slot: 30, max: 7, sup: "Nadine", usual: "Adel" },
   "Plein":               { slot: 30, max: 7, sup: "Nadine", usual: "Adel" },
   "York":                { slot: 30, max: 7, sup: "Nadine", usual: "Bijoux" },
@@ -67,7 +67,8 @@ function setPlanBuildings(list) {
   PLAN_BUILDINGS = {}; PLAN_AREA = {};
   for (const b of on) {
     const g = group(b);
-    PLAN_BUILDINGS[b.name] = { slot: +b.slot || 35, max: +b.max || 6, mini: +b.mini || MINI_MIN, sup: b.sup || "", usual: b.usual || "", ...(g !== b.name ? { group: g } : {}) };
+    PLAN_BUILDINGS[b.name] = { slot: +b.slot || 35, max: +b.max || 6, mini: +b.mini || MINI_MIN, sup: b.sup || "", usual: b.usual || "",
+      pillows: +b.pillows || 2, dailyTowels: !!b.dailyTowels, ownLaundry: !!b.ownLaundry, twins: b.twins || "", ...(g !== b.name ? { group: g } : {}) };
     PLAN_AREA[g] = b.area || "FAR";
   }
 }
@@ -209,6 +210,138 @@ function buildPlan(jobs) {
       counts: { co: cnt("checkout"), td: cnt("change"), mini: cnt("light"), empty: (p.empties || []).length },
       arrivals: live.filter(([k, j]) => k === "checkout" && j.arriving).length };
   });
+}
+
+const planEsc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const planDay = (d) => new Date(d + "T12:00:00").toLocaleDateString("en-ZA", { weekday: "long", day: "numeric", month: "long" });
+// ---------- drawing the plan (used by the linen app and by the staff page /team)
+function renderPlanHTML(d, { building = "", buildingInfo = null, intro = true } = {}) {
+  const esc = planEsc, longDay = planDay;
+  setPlanBuildings(buildingInfo);
+  const all = buildPlan(d.jobs);
+  const plans = building ? all.filter((p) => p.name === building || p.name.split(" & ").includes(building)) : all;
+  if (!plans.length) return `<div class="empty">No rooms found in Beds24 for this day.</div>`;
+  const shortB = (g) => ({ "City Club Signature": "Signature", "City Club Reserve": "Reserve", "Hotel Bruxelles": "Bruxelles" })[g] || g;
+  const label = (c, multi) => {
+    const nm = (j) => (multi && j.building !== multi ? (CODES_SHORT[j.building] || j.building) + " " : "") + shortRoom(j);
+    const rs = c.rooms.map(nm).join(" ");
+    return c.kind === "checkout" ? rs : c.kind === "change" ? rs + " TD" : (c.kind === "light" ? "M " : "E ") + rs;
+  };
+  const tags = (cs) => (cs.some((c) => c.rooms.some((j) => j.arriving)) ? ` <span class="pl-arr" title="Guest arriving — ready by ${esc(d.checkIn)}">arr</span>` : "")
+    + (cs.some((c) => c.rooms.some((j) => j.added)) ? ` <span class="pl-new" title="New after ${esc(d.cutoff)}">new</span>` : "");
+  const total = all.reduce((a, p) => a + p.rows.filter((r) => r.parts[0].group === p.name).length, 0);
+  return `${intro ? `<div class="warnline info noprint">A trial plan from Beds24, to check the room split and timing. Housekeepers are numbered — nobody is allocated or messaged.
+      Each person gets checkouts first (guest arriving = <span class="pl-arr">arr</span>, done first), then <b>TD</b> (shared evenly), then <b>M</b> minis (15 min each, 10 at City Club — as set per building). Empty rooms are on the <b>supervisor's</b> line.
+      Someone without a full day in one building is combined with another building, moving no later than 14:30. <b>${total} housekeepers</b> in all.</div>` : ""}
+    <div class="pl-key noprint"><span class="pl-checkout">checkout</span><span class="pl-change">TD</span><span class="pl-light">mini</span><span class="pl-empty">empty rooms (supervisor)</span><span class="pl-away">other building</span></div>
+    ${plans.map((p) => {
+      const L = p.cfg.slot, cols = p.slots.length;
+      const multi = p.name.includes(" & ") ? p.name.split(" & ")[0] : null;
+      const rowHtml = (r) => {
+        const first = r.parts[0], here = first.group === p.name;
+        const prep = here ? `<td class="pl-prep">common area</td><td class="pl-prep">linen removal</td>` : `<td class="pl-away" colspan="2">at ${esc(shortB(first.group))}</td>`;
+        let skip = 0;
+        const tds = p.slots.map((sl, si) => {
+          if (skip > 0) { skip--; return ""; }
+          const part = r.parts.find((pt) => sl.start + L > pt.start && sl.start < pt.end) || null;
+          if (!part) return `<td></td>`;
+          if (part.group !== p.name) return sl.start <= part.start && part.start < sl.start + L || (sl.start === p.slots[0].start && part.start <= sl.start)
+            ? `<td class="pl-away">${part.start > PLAN_START ? "→ " : ""}${esc(shortB(part.group))}</td>` : `<td class="pl-away"></td>`;
+          const cs = part.cells.filter((c) => c.start >= sl.start && c.start < sl.start + L);
+          if (!cs.length) return sl.start < part.start && part.start < sl.start + L ? `<td class="pl-away">walk</td>` : `<td></td>`;
+          // a 2-bed (two slots long) spans two columns, like on the sheet
+          const span = cs.length === 1 ? Math.min(Math.round(cs[0].min / L), p.slots.length - si) : 1;
+          if (span > 1) skip = span - 1;
+          const beds = cs.length === 1 && cs[0].min > L && cs[0].kind !== "empty" ? ` <small>(${Math.round(cs[0].min / L)} bed)</small>` : "";
+          return `<td class="pl-${cs[0].kind}"${span > 1 ? ` colspan="${span}"` : ""}>${esc(cs.map((c) => label(c, multi)).join(" · "))}${beds}${tags(cs)}</td>`;
+        }).join("");
+        const note = (r.elsewhere.length ? ` <small class="muted">+ ${esc(r.elsewhere.map(shortB).join(", "))}</small>` : "")
+          + (PLAN_END - r.finish >= FULL_ENOUGH ? `<br><span class="pl-free">free from ${pmm(r.finish)} – ask the supervisor</span>` : "");
+        return `<tr><th>Housekeeper ${r.id}${note}</th>${prep}${tds}</tr>`;
+      };
+      const mine = p.rows.filter((r) => r.parts[0].group === p.name).length;
+      return `<section class="card pl-b"><div class="tablewrap"><table class="pl">
+        <thead><tr><th class="pl-name">${esc(p.name)}<br><small>${esc(longDay(d.date))}</small></th><th>9–10</th><th>10:15–11</th>
+          <th colspan="${cols}" class="pl-goal">${p.cfg.max} checkouts · 1 TD per slot · minis ${p.cfg.mini || 15} min · ${L} min slots</th></tr>
+          <tr><th>CLEANERS:</th><th></th><th></th>${p.slots.map((s) => `<th>${s.label}</th>`).join("")}</tr></thead>
+        <tbody>${p.rows.map(rowHtml).join("")}
+          <tr class="pl-sup"><th>SUPERVISOR</th><td colspan="2"><b>${esc(p.cfg.sup || "—")}</b></td>
+            <td colspan="${cols}" class="${p.empties.length ? "pl-empty" : ""}">${p.empties.length ? `Empty rooms to check: ${esc(p.empties.map(shortRoom).join(", "))}${tags(p.empties.map((j) => ({ rooms: [j] })))}` : ""}</td></tr></tbody></table></div>
+        <p class="muted small-note">${p.counts.co} checkouts${p.arrivals ? ` (${p.arrivals} with a guest arriving)` : ""} · ${p.counts.td} TD · ${p.counts.mini} minis · ${p.counts.empty} empty rooms
+          ${p.big.length ? `<br>2-bed (2 slots): ${esc(p.big.map(({ j, beds }) => shortRoom(j) + (beds > 2 ? ` (${beds} bed)` : "")).join(", "))}` : ""}
+          → ${p.rows.length} housekeeper${p.rows.length === 1 ? "" : "s"} here${p.rows.length > mine ? ` (${p.rows.length - mine} coming from another building)` : ""}, finishing ${p.rows.map((r) => pmm(r.finish)).join(", ")}${p.cfg.usual ? ` · usually: ${esc(p.cfg.usual)}` : ""}</p></section>`;
+    }).join("")}
+    <p class="muted small-note">Moves go to a nearby building first (Albert–Wex, Port View–Braemar, City Club area; City Club area and Albert/Wex linked if needed, Riverlands and Port View/Braemar to them if needed), Bruxelles only as a last resort; 5–30 min allowed for the walk or drive. A 2-bed checkout or TD takes two slots: from the Beds24 room type, and at Albert all the 200s except 217.</p>`;
+}
+const CODES_SHORT = { "Harbour View": "HV", "City Club": "CC" };
+// Beds24 room names often start with the building ("Albert 308", "WEX 522"): the sheet only needs the number
+const shortRoom = (j) => {
+  const r = String(j.room || ""), words = [j.building, ...String(j.building || "").split(" ")].filter((w) => w && w.length > 2);
+  for (const w of words.sort((a, b) => b.length - a.length)) if (r.toLowerCase().startsWith(w.toLowerCase() + " ")) return r.slice(w.length + 1).trim() || r;
+  return r;
+};
+
+// ---------- linen needed (what the laundry must have ready for each cleaner and each building)
+// per bed at a checkout or TD: 1 sheet, 1 cover, 2 pillowcases (4 where the building says so, e.g. Bruxelles and Reserve),
+// 2 bath towels; on a mini day only buildings with fresh towels every day get bath towels (2 per bed).
+// beds: studio/1-bed 1, 2-bed 2; a room with 2 single beds (e.g. Braemar 6 and 7) counts 2. No hand towels; bath mats are not cloth.
+const LINEN_ITEMS = [["sheets", "Sheets"], ["covers", "Covers"], ["pillow", "Pillowcases"], ["towels", "Bath towels"]];
+const twinRoom = (j) => {
+  const list = String(pcfg(j.building).twins || "").split(/[,;\s]+/).filter(Boolean).map((x) => x.toLowerCase());
+  const r = String(j.room || "").toLowerCase(), no = roomNo(j);
+  return list.some((t) => t === r || r.endsWith(" " + t) || (no != null && String(no) === t));
+};
+const bedsIn = (j) => Math.max(bedrooms(j), twinRoom(j) ? 2 : 1);
+function linenFor(kind, j) {
+  const c = pcfg(j.building), b = bedsIn(j), z = { sheets: 0, covers: 0, pillow: 0, towels: 0 };
+  if (kind === "checkout" || kind === "change") return { sheets: b, covers: b, pillow: b * (+c.pillows || 2), towels: b * 2 };
+  if (kind === "light" && c.dailyTowels) return { ...z, towels: b * 2 };
+  return z;
+}
+const addLinen = (a, b) => { for (const [k] of LINEN_ITEMS) a[k] = (a[k] || 0) + (b[k] || 0); return a; };
+const zeroLinen = () => ({ sheets: 0, covers: 0, pillow: 0, towels: 0 });
+
+function renderLinenHTML(d, { building = "", buildingInfo = null } = {}) {
+  const esc = planEsc;
+  setPlanBuildings(buildingInfo);
+  const plans = buildPlan(d.jobs);
+  // every cleaner once (she can appear in two buildings' blocks), with her linen per building
+  const people = new Map();
+  for (const p of plans) for (const r of p.rows) if (!people.has(r.id)) {
+    const per = new Map();
+    for (const part of r.parts) for (const c of part.cells) for (const j of c.rooms) {
+      if (!per.has(j.building)) per.set(j.building, zeroLinen());
+      addLinen(per.get(j.building), linenFor(c.kind, j));
+    }
+    people.set(r.id, per);
+  }
+  const byB = new Map();
+  for (const per of people.values()) for (const [b, l] of per) { if (!byB.has(b)) byB.set(b, zeroLinen()); addLinen(byB.get(b), l); }
+  const order = (b) => { const i = Object.keys(PLAN_BUILDINGS).indexOf(b); return i < 0 ? 99 : i; };
+  const bNames = [...byB.keys()].filter((b) => !building || b === building).sort((a, b) => order(a) - order(b));
+  const own = (b) => !!pcfg(b).ownLaundry;
+  const nums = (l) => LINEN_ITEMS.map(([k]) => `<td class="num">${l[k] || ""}</td>`).join("");
+  const head = (first) => `<thead><tr><th>${first}</th>${LINEN_ITEMS.map(([, n]) => `<th class="num">${n}</th>`).join("")}</tr></thead>`;
+  // per cleaner
+  const pRows = [...people.entries()].filter(([, per]) => !building || per.has(building)).map(([id, per]) => {
+    const bs = [...per.keys()].sort((a, b) => order(a) - order(b));
+    const tot = bs.reduce((a, b) => addLinen(a, per.get(b)), zeroLinen());
+    if (bs.length === 1) return `<tr><th>Housekeeper ${id}</th><td>${esc(bs[0])}${own(bs[0]) ? " <small>(own laundry)</small>" : ""}</td>${nums(tot)}</tr>`;
+    return bs.map((b, i) => `<tr><th>${i ? "" : `Housekeeper ${id}`}</th><td>${esc(b)}${own(b) ? " <small>(own laundry)</small>" : ""}</td>${nums(per.get(b))}</tr>`).join("")
+      + `<tr class="ln-sub"><th></th><td>Her total (${bs.length} buildings)</td>${nums(tot)}</tr>`;
+  }).join("");
+  const main = bNames.filter((b) => !own(b)).reduce((a, b) => addLinen(a, byB.get(b)), zeroLinen());
+  const bRows = bNames.filter((b) => !own(b)).map((b) => `<tr><th>${esc(b)}</th>${nums(byB.get(b))}</tr>`).join("");
+  const ownRows = bNames.filter(own).map((b) => `<tr class="ln-own"><th>${esc(b)} <small>— issues and washes its own linen</small></th>${nums(byB.get(b))}</tr>`).join("");
+  if (!bNames.length) return `<div class="empty">No linen needed for this day.</div>`;
+  return `<div class="warnline info noprint">Linen the laundry must have ready, from the plan: per bed at a checkout or TD 1 sheet, 1 cover, 2 pillowcases (4 at Bruxelles and Reserve) and 2 bath towels;
+      fresh bath towels on mini days too at Bruxelles and Reserve. A cleaner working in two buildings shows both, so her total is not one building's.</div>
+    <section class="card"><h3 style="margin-top:0">Per building</h3><div class="tablewrap"><table class="lntable">${head("Building")}<tbody>${bRows}
+      ${bRows ? `<tr class="ln-total"><th>Main laundry total${bNames.some(own) || Object.keys(PLAN_BUILDINGS).some(own) ? " (all buildings except " + esc(Object.keys(PLAN_BUILDINGS).filter(own).join(", ")) + ")" : ""}</th>${nums(main)}</tr>` : ""}
+      ${ownRows}</tbody></table></div></section>
+    <section class="card"><h3 style="margin-top:0">Per cleaner</h3><div class="tablewrap"><table class="lntable"><thead><tr><th>Cleaner</th><th>Building</th>${LINEN_ITEMS.map(([, n]) => `<th class="num">${n}</th>`).join("")}</tr></thead>
+      <tbody>${pRows}</tbody></table></div>
+      <p class="muted small-note">Rooms with 2 single beds (${esc(Object.entries(PLAN_BUILDINGS).filter(([, c]) => c.twins).map(([b, c]) => b + " " + c.twins).join("; ") || "none")}) count as 2 beds — single sheets and covers.</p></section>`;
 }
 
 if (typeof module !== "undefined") module.exports = { buildPlan, setPlanBuildings };

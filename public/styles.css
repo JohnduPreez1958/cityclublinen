@@ -517,3 +517,5 @@ main.wide { max-width: none; }
 .bset.off { opacity: .55; }
 .bset .setrow label { display: flex; flex-direction: column; gap: 2px; }
 .bset .setrow { flex-wrap: wrap; gap: 8px; }
+.lntable .num { text-align: right; } .ln-total th, .ln-total td { font-weight: 700; border-top: 2px solid #333; } .ln-sub td, .ln-sub th { font-style: italic; } .ln-own th, .ln-own td { background: #f4f5f7; }
+.binrow { display: flex; gap: 10px; align-items: center; margin: 8px 0; } .binbtn { flex: 1; padding: 14px; font-size: 16px; } .binrow label { max-width: 130px; }
