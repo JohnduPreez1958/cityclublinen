@@ -282,7 +282,7 @@ function renderPlanHTML(d, { building = "", buildingInfo = null, intro = true } 
   const label = (c, multi) => {
     const nm = (j) => (multi && j.building !== multi ? (CODES_SHORT[j.building] || j.building) + " " : "") + shortRoom(j);
     const rs = c.rooms.map(nm).join(" ");
-    return c.kind === "checkout" ? rs : c.kind === "change" ? rs + " TD" : (c.kind === "light" ? "M " : "E ") + rs;
+    return c.kind === "checkout" ? rs : c.kind === "change" ? rs + " TD" : c.kind === "light" ? `M ${rs} (${c.rooms.length > 1 ? c.rooms.length + " × " : ""}${Math.round(c.min / c.rooms.length)} min)` : "E " + rs;
   };
   const tags = (cs) => (cs.some((c) => c.rooms.some((j) => j.arriving)) ? ` <span class="pl-arr" title="Guest arriving — ready by ${esc(d.checkIn)}">arr</span>` : "")
     + (cs.some((c) => c.rooms.some((j) => j.added)) ? ` <span class="pl-new" title="New after ${esc(d.cutoff)}">new</span>` : "");
