@@ -1370,19 +1370,22 @@ async function renderPlanStaff(box) {
       const key = (n) => String(n || "").trim().split(/\s+/)[0].toLowerCase();
       for (const name of wb.SheetNames) {
         const rows = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: true, defval: "" }).map((r) => r.map((c) => (Object.prototype.toString.call(c) === "[object Date]" ? c : String(c))));
-        const h = rows.findIndex((r) => r.some((c) => /off days/i.test(c)));
+        const h = rows.findIndex((r) => r.some((c) => /^\s*off days\s*$/i.test(c)));
         if (h < 0) continue;
         const col = (re) => rows[h].findIndex((c) => re.test(String(c)));
-        const cS = col(/sundays? off/i), cP = col(/property/i), cC = col(/comment/i), cO = col(/off days/i), cL = col(/leave/i), cT = col(/contact|phone/i);
+        const cS = col(/sundays? off/i), cW = col(/every second/i), cG = col(/^\s*group\s*$/i), cP = col(/property/i), cC = col(/comment/i), cO = col(/^\s*off days\s*$/i), cL = col(/leave/i), cT = col(/contact|phone/i);
         const head = String(rows[h][0] || name);
-        const tier = /semi/i.test(head) ? "semi" : /perm/i.test(head) ? "perm" : "extra";
+        const sheetTier = /semi/i.test(head) ? "semi" : /perm/i.test(head) ? "perm" : "extra";
         for (const r of rows.slice(h + 1)) {
           const raw = String(r[0] || "").trim(); if (!raw) continue;
+          const g = cG >= 0 ? String(r[cG] || "") : "";
+          const tier = /semi/i.test(g) ? "semi" : /perm/i.test(g) ? "perm" : /extra|temp/i.test(g) ? "extra" : sheetTier;
           const [nm, place = ""] = raw.split(/\s+-\s+/);
           const off = PS_DAYS.findIndex((d) => d.toLowerCase() === String(r[cO] || "").trim().toLowerCase());
           const lv = psLeave(String(cL >= 0 ? r[cL] : ""));
           const phone = cT >= 0 ? String(r[cT] || "").replace(/[^\d ]/g, "").trim() : "";
-          const alt = cS >= 0 ? psAlt(r[cS]) : null;
+          const altTxt = cW >= 0 ? String(r[cW] || "").trim() : "";
+          const alt = altTxt ? ((PS_ALT.find((a) => a[0] && a[1].toLowerCase().startsWith(altTxt.toLowerCase())) || [null])[0]) : cS >= 0 ? psAlt(r[cS]) : null;
           // same full name; or the same first name when only one person has it and she is in the same group (so "Natasha 2" stays apart)
           const same = next.filter((x) => key(x.name) === key(nm));
           let s = next.find((x) => x.name.toLowerCase() === nm.trim().toLowerCase()) || (same.length === 1 && same[0].tier === tier ? same[0] : null);
@@ -1396,6 +1399,8 @@ async function renderPlanStaff(box) {
             next.push(s); changes.push(`<b>New:</b> ${esc(s.name)} (${tier === "perm" ? "permanent" : tier === "semi" ? "semi-permanent" : "extra"})${s.offDay !== null ? ", off " + PS_DAYS[s.offDay] : ""}${lv.length ? ", leave " + lv.map((l) => psShort(l.from) + "–" + psShort(l.to)).join(", ") : ""}`);
             continue;
           }
+          if (cG >= 0 && g && s.tier !== tier) { changes.push(`${esc(s.name)}: group → <b>${PS_TIERS.find((t) => t[0] === tier)[1]}</b>`); s.tier = tier; }
+          if (cW >= 0 && !altTxt && s.altOff) { changes.push(`${esc(s.name)}: no every-second-week day off any more`); s.altOff = null; }
           if (alt && s.altOff !== alt) { changes.push(`${esc(s.name)}: every-second-week day off → <b>${esc((PS_ALT.find((a) => a[0] === alt) || [, psShort(alt)])[1])}</b>`); s.altOff = alt; }
           if (off >= 0 && s.offDay !== off) { changes.push(`${esc(s.name)}: day off ${s.offDay === null ? "none" : PS_DAYS[s.offDay]} → <b>${PS_DAYS[off]}</b>`); s.offDay = off; }
           for (const l of lv) if (!s.leave.some((x) => x.from === l.from && x.to === l.to)) { changes.push(`${esc(s.name)}: <b>leave ${psShort(l.from)} – ${psShort(l.to)}</b> added`); s.leave.push(l); }
@@ -1451,7 +1456,8 @@ function psOnly(note) {
   return out.length ? out : null;
 }
 // "30/12-05/01" or "10/12-03/01/27" → { from, to } (a date without a year: the coming one)
-function psLeave(s) {
+function psLeave(txt) { return String(txt || "").split(/[,;\n]+/).flatMap(psLeave1); }
+function psLeave1(s) {
   const m = s.match(/(\d{1,2})\/(\d{1,2})(?:\/\d{2,4})?\s*-\s*(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?/);
   if (!m) return [];
   const [, fd, fm, td, tm, ty] = m.map((x) => (x === undefined ? x : x));
