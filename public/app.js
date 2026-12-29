@@ -1298,6 +1298,12 @@ function renderBuildingSetup(box) {
           <label>Planned together with<select class="t" data-bw="${i}"><option value="">—</option>${list.filter((x, j) => j !== i && x.name).map((x) => `<option ${b.with === x.name ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
         </div>
         <div class="setrow small-note">
+          <label>Pillowcases per bed<input class="t" type="number" min="1" max="8" data-bpi="${i}" value="${esc(b.pillows || 2)}" style="max-width:70px"></label>
+          <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" data-bdt="${i}" ${b.dailyTowels ? "checked" : ""}> Fresh towels every day</label>
+          <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" data-bol="${i}" ${b.ownLaundry ? "checked" : ""}> Own laundry (not in main total)</label>
+          <label style="flex:1">Rooms with 2 single beds<input class="t" data-btw="${i}" value="${esc(b.twins || "")}" maxlength="120" placeholder="e.g. 6, 7"></label>
+        </div>
+        <div class="setrow small-note">
           <label style="flex:1">Supervisor(s)<input class="t" data-bsu="${i}" value="${esc(b.sup || "")}" maxlength="60"></label>
           <label style="flex:2">Usually works there<input class="t" data-bu="${i}" value="${esc(b.usual || "")}" maxlength="120"></label>
         </div></div>`).join("")}
@@ -1309,10 +1315,11 @@ function renderBuildingSetup(box) {
     const sync = () => {
       const set = (attr, key, f = (x) => x.value) => box.querySelectorAll(`[${attr}]`).forEach((x) => (list[+x.getAttribute(attr)][key] = f(x)));
       set("data-bn", "name"); set("data-bc", "code"); set("data-ba", "active", (x) => x.checked); set("data-bmx", "max", (x) => +x.value);
-      set("data-bsl", "slot", (x) => +x.value); set("data-bmi", "mini", (x) => +x.value); set("data-bar", "area"); set("data-bw", "with"); set("data-bsu", "sup"); set("data-bu", "usual");
+      set("data-bsl", "slot", (x) => +x.value); set("data-bmi", "mini", (x) => +x.value);
+      set("data-bpi", "pillows", (x) => +x.value); set("data-bdt", "dailyTowels", (x) => x.checked); set("data-bol", "ownLaundry", (x) => x.checked); set("data-btw", "twins"); set("data-bar", "area"); set("data-bw", "with"); set("data-bsu", "sup"); set("data-bu", "usual");
     };
     box.querySelectorAll("[data-ba]").forEach((x) => (x.onchange = () => { sync(); draw(); }));
-    $("#bAdd").onclick = () => { sync(); list.push({ name: "", code: "", active: true, max: 6, slot: 35, mini: 15, area: "CC", with: "", sup: "", usual: "" }); draw(); };
+    $("#bAdd").onclick = () => { sync(); list.push({ name: "", code: "", active: true, max: 6, slot: 35, mini: 15, pillows: 2, dailyTowels: false, ownLaundry: false, twins: "", area: "CC", with: "", sup: "", usual: "" }); draw(); };
     $("#bSave").onclick = async () => {
       sync();
       try {
@@ -2174,9 +2181,9 @@ async function renderRooms(force) {
       <button class="chip ${d.date === addDays(today, 1) ? "on" : ""}" data-day="${addDays(today, 1)}">Tomorrow</button>
       <input type="date" id="rmDate" class="t" value="${esc(d.date)}" style="max-width:160px">
       <select id="rmBld"><option value="">All buildings</option>${buildings.map((b) => `<option ${rooms.building === b ? "selected" : ""}>${esc(b)}</option>`).join("")}</select>
-      <span class="seg">${[["list", "Room list"], ["plan", "Plan (trial)"], ["report", "Report"]].map(([v, t]) => `<button class="chip ${rooms.view === v ? "on" : ""}" data-rmview="${v}">${t}</button>`).join("")}</span>
+      <span class="seg">${[["list", "Room list"], ["plan", "Plan (trial)"], ["linen", "Linen needed"], ["report", "Report"]].map(([v, t]) => `<button class="chip ${rooms.view === v ? "on" : ""}" data-rmview="${v}">${t}</button>`).join("")}</span>
       <button class="btn light small" id="rmRefresh">Refresh</button><button class="btn light small" id="rmPrint">Print</button></div>
-    <div class="rep-head"><h2 style="margin:0">${rooms.view === "list" ? "Rooms" : rooms.view === "plan" ? "Housekeeper plan (trial)" : "Rooms report"} · ${esc(longDay(d.date))}${rooms.building ? " · " + esc(rooms.building) : ""}</h2></div>
+    <div class="rep-head"><h2 style="margin:0">${rooms.view === "list" ? "Rooms" : rooms.view === "plan" ? "Housekeeper plan (trial)" : rooms.view === "linen" ? "Linen needed" : "Rooms report"} · ${esc(longDay(d.date))}${rooms.building ? " · " + esc(rooms.building) : ""}</h2></div>
     ${(rooms.absence || []).length ? `<div class="warnline amber"><b>From the staff page:</b> ${rooms.absence.map((a) => `${esc(a.name)} — ${a.kind === "late" ? `late, there at ${esc(a.at)}` : "not coming in"} (${esc(a.reason)}${a.note ? ": " + esc(a.note) : ""}; sent ${esc(a.sent.hm)}${a.sent.day !== d.date ? " the day before" : ""})`).join(" · ")}</div>` : ""}
     ${d.warning ? `<div class="warnline red">${esc(d.warning)}</div>` : ""}
     ${d.untracked ? `<div class="warnline info">This day was before room lists were kept — shown from Beds24 as it is now, nothing ticked off.</div>` : d.provisional ? `<div class="warnline amber"><b>Not fixed yet.</b> This list is fixed at ${esc(d.cutoff)} on ${esc(longDay(addDays(d.date, -1)))}. Until then it follows Beds24 as bookings change.</div>`
@@ -2186,7 +2193,9 @@ async function renderRooms(force) {
     ${d.sunday ? `<div class="warnline info">Sunday: no linen changes — they are done on the Saturday.</div>` : ""}
     ${d.saturday ? `<div class="warnline info">Saturday: includes linen changes brought forward from Sunday.</div>` : ""}`;
 
-  if (rooms.view === "plan") {
+  if (rooms.view === "linen") {
+    app.innerHTML = head + renderLinenHTML(d, { building: rooms.building, buildingInfo: linen.cfg && linen.cfg.buildingInfo });
+  } else if (rooms.view === "plan") {
     app.innerHTML = head + renderPlan(d);
     app.classList.add("wide");
   } else if (rooms.view === "report") {
