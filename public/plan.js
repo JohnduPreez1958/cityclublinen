@@ -237,12 +237,11 @@ function assignNames(plans, staff) {
   names.spare = free; // working that day but not needed on the plan
   return names;
 }
-const TIER_SHORT = { perm: "", semi: "semi-permanent", extra: "extra" };
 function whoHtml(names, id, esc) {
   if (!names.size) return `Housekeeper ${id}`;
   const s = names.get(id);
   if (!s) return `<span class="pl-temp">Temp needed</span>`;
-  return `${esc(s.name)}${TIER_SHORT[s.tier] ? ` <small class="muted">(${TIER_SHORT[s.tier]})</small>` : ""}${s.late ? ` <span class="pl-arr" title="Will be late (staff page)">late, ${esc(s.late)}</span>` : ""}`;
+  return `${esc(s.name)}${s.late ? ` <span class="pl-arr" title="Will be late (staff page)">late, ${esc(s.late)}</span>` : ""}`;
 }
 
 const planEsc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
