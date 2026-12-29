@@ -1471,7 +1471,8 @@ async function renderFloor() {
     return `<div class="card mcard ${late ? "late" : "busy"}"><div class="mhead"><div><b>${esc(m.id)}</b> · ${esc(m.name)}
         <div class="small-note">${esc(itemsText(l.items))}${l.finishing ? " · finishing" : ""}</div>
         <div class="muted small-note">Started ${hm(l.startedAt)} by ${esc(l.startedBy)}${!due ? "" : late ? ` · <b class="neg">Ready at ${hm(due)} — waiting to be emptied ${fmtMin(Math.round((now - due) / 6e4))}</b>` : ` · ready about ${hm(due)}`}</div></div>
-      ${due && now >= due ? `<div class="col"><button class="btn gold small" data-start="${m.id}">Load again</button><button class="linkbtn" data-finish="${l.key}">Emptied only</button></div>` : ""}</div>
+      ${m.kind === "iron" ? `<div class="col"><button class="btn gold small" data-nextbin="${m.id}">Next bin</button><button class="btn green small" data-finish="${l.key}">Last bin done</button></div>`
+        : due && now >= due ? `<div class="col"><button class="btn gold small" data-start="${m.id}">Load again</button><button class="linkbtn" data-finish="${l.key}">Emptied only</button></div>` : ""}</div>
       <div class="pbar"><span style="width:${pct}%"></span></div></div>`;
   };
   const groups = ["wash", "line", "dry", "iron"].map((k) => [k, prod.cfg.machines.filter((m) => m.kind === k)]).filter(([, ms]) => ms.length);
@@ -1487,7 +1488,8 @@ async function renderFloor() {
     ${washWaiting.length && freeDryers.length ? `<p class="warnline red"><b>Wet linen waiting:</b> ${esc(washWaiting.map((x) => x.machine).join(", "))} finished while ${freeDryers.length} dryer${freeDryers.length === 1 ? " is" : "s are"} free — move it to a dryer.</p>` : ""}
     ${dryLines ? `<p class="warnline green">${dryLines} batch${dryLines === 1 ? " has" : "es have"} been on the line long enough — take ${dryLines === 1 ? "it" : "them"} down and finish in a dryer.</p>` : ""}
     ${groups.map(([k, ms]) => `<h3>${KIND_LABEL[k]}</h3>${ms.map(card).join("")}`).join("")}`;
-  app.querySelectorAll("[data-start]").forEach((b) => (b.onclick = () => loadForm(pMachine(b.dataset.start))));
+  app.querySelectorAll("[data-start]").forEach((b) => (b.onclick = () => { const m = pMachine(b.dataset.start); m.kind === "iron" && !m.multi ? binPicker(m, false) : loadForm(m); }));
+  app.querySelectorAll("[data-nextbin]").forEach((b) => (b.onclick = () => binPicker(pMachine(b.dataset.nextbin), true)));
   const setStatus = async (id, body) => { try { await api(`prod/machines/${id}/status`, { method: "POST", body }); $("#sheet").classList.add("hidden"); renderFloor(); } catch (e) { toast(e.message); } };
   app.querySelectorAll("[data-up]").forEach((b) => (b.onclick = () => setStatus(b.dataset.up, { down: false })));
   app.querySelectorAll("[data-down]").forEach((b) => (b.onclick = () => openSheet(`<h2>${esc(b.dataset.down)} out of order</h2>
@@ -1497,6 +1499,31 @@ async function renderFloor() {
     (sh) => (sh.querySelector("#dnOk").onclick = () => setStatus(b.dataset.down, { down: true, note: sh.querySelector("#dnN").value })))));
   app.querySelectorAll("[data-finish]").forEach((b) => (b.onclick = () => finishForm(prod.running.find((l) => l.key === b.dataset.finish))));
   prod.timer = setInterval(() => { if (state.tab === "floor" && $("#sheet").classList.contains("hidden")) renderFloor(); }, 60000);
+}
+
+// ironing bin by bin: one tap starts a bin of one item, filled to the standard (10 sheets, 6 covers, 60 pillowcases);
+// starting the next bin marks the one before as done, so each bin's own time is kept and compared with the standard
+function binPicker(m, next) {
+  const bin = m.bin || {}, opts = prod.cfg.items.filter((i) => bin[i.id]);
+  if (!opts.length) return loadForm(m);
+  const stdMin = (id, q) => (m.cap[id] ? Math.round((q / m.cap[id]) * 60) : null);
+  openSheet(`<h2>${next ? "Next bin" : "Start ironing"} · ${esc(m.name)}</h2>
+    <p class="muted">${next ? "The bin being ironed now is marked as done when you start the next one." : "Tap what is in the bin."}</p>
+    ${opts.map((i) => `<div class="binrow"><button class="btn gold binbtn" data-item="${i.id}">${esc(i.name)}<br><small>bin of ${bin[i.id]}${stdMin(i.id, bin[i.id]) ? ` · ${stdMin(i.id, bin[i.id])} min` : ""}</small></button>
+      <label class="small-note">Not a full bin?<input type="number" inputmode="numeric" min="1" max="999" class="t" id="bq_${i.id}" placeholder="${bin[i.id]}"></label></div>`).join("")}
+    <p id="bErr2" style="color:var(--red);min-height:1.2em"></p>
+    <div class="row"><button class="btn light" data-close>Cancel</button><button class="btn light" id="bMixed">Mixed batch instead</button></div>`, (s) => {
+    s.querySelector("#bMixed").onclick = () => { $("#sheet").classList.add("hidden"); loadForm(m); };
+    s.querySelectorAll("[data-item]").forEach((b) => (b.onclick = async () => {
+      const id = b.dataset.item, q = +(s.querySelector("#bq_" + id).value || bin[id]);
+      b.disabled = true;
+      try {
+        await api("prod/loads", { method: "POST", body: { machine: m.id, items: { [id]: q }, bin: true, next: !!next } });
+        toast(`${next ? "Next bin" : "Bin"} started: ${q} ${pItem(id).toLowerCase()}${stdMin(id, q) ? ` · about ${stdMin(id, q)} min` : ""}`);
+        $("#sheet").classList.add("hidden"); renderFloor();
+      } catch (e) { s.querySelector("#bErr2").textContent = e.message; b.disabled = false; }
+    }));
+  });
 }
 
 function loadForm(m) {
@@ -1620,8 +1647,16 @@ async function renderShift() {
     const hours = ls.reduce((a, l) => a + (l.endedAt - l.startedAt), 0) / 36e5;
     const target = ls.filter((l) => l.minutes).reduce((a, l) => a + l.minutes, 0) / 60, actual = ls.filter((l) => l.minutes).reduce((a, l) => a + (l.endedAt - l.startedAt), 0) / 36e5;
     const per = {}; for (const l of ls) for (const [k, v] of Object.entries(l.items || {})) per[k] = (per[k] || 0) + v;
+    // bins ironed one by one: actual minutes per bin against the standard for the same number of pieces
+    const binsBy = {};
+    for (const l of ls.filter((x) => x.bin)) {
+      const [k, q] = Object.entries(l.items || {})[0] || [];
+      if (!k) continue;
+      const b = (binsBy[k] = binsBy[k] || { n: 0, pieces: 0, actual: 0, std: 0 });
+      b.n++; b.pieces += q; b.actual += (l.endedAt - l.startedAt) / 6e4; b.std += l.minutes || 0;
+    }
     const bins = m.bin ? Object.entries(per).reduce((a, [k, v]) => a + (m.bin[k] ? v / m.bin[k] : 0), 0) : 0;
-    return { m, n: ls.length, pieces: sum(ls), per, bins, hours, perHour: hours ? Math.round(sum(ls) / hours) : 0, pace: actual ? Math.round((target / actual) * 100) : null };
+    return { m, n: ls.length, pieces: sum(ls), per, bins, binsBy, hours, perHour: hours ? Math.round(sum(ls) / hours) : 0, pace: actual ? Math.round((target / actual) * 100) : null };
   }).filter((r) => r.n || r.m.id === "I01");
   // the items that went through the ironers this shift (sheets, covers, pillowcases …), each in its own column
   const ironItems = prod.cfg.items.filter((i) => ironRows.some((r) => r.per[i.id]) || prod.cfg.machines.some((m) => m.kind === "iron" && (m.bin || {})[i.id]));
@@ -1690,6 +1725,11 @@ async function renderShift() {
     <div class="tablewrap"><table class="lntable"><thead><tr><th></th><th>Batches</th><th>Bins</th>${ironItems.map((i) => `<th>${esc(i.name)}</th>`).join("")}<th>Pieces</th><th>Hours</th><th>Per hour</th><th>Pace</th></tr></thead>
       <tbody>${ironRows.map((r) => `<tr><td>${esc(r.m.name)}</td><td>${r.n}</td><td>${r.bins ? Math.round(r.bins * 10) / 10 : "–"}</td>${ironItems.map((i) => `<td>${r.per[i.id] || ""}</td>`).join("")}<td>${r.pieces}</td><td>${r.hours.toFixed(1)}</td><td>${r.perHour}</td>
         <td class="${r.pace !== null && r.pace < 80 ? "slipoff" : ""}">${r.pace === null ? "–" : r.pace + "%"}</td></tr>`).join("")}</tbody></table></div>
+    ${ironRows.some((r) => Object.keys(r.binsBy).length) ? `<h3>Ironing bin by bin</h3>
+    <div class="tablewrap"><table class="lntable"><thead><tr><th></th><th>Item</th><th>Bins</th><th>Pieces</th><th>Average per bin</th><th>Standard per bin</th><th>Pace</th></tr></thead>
+      <tbody>${ironRows.flatMap((r) => Object.entries(r.binsBy).map(([k, b]) => { const pace = b.actual ? Math.round((b.std / b.actual) * 100) : null;
+        return `<tr><td>${esc(r.m.name)}</td><td>${esc(pItem(k))}</td><td>${b.n}</td><td>${b.pieces}</td><td>${Math.round(b.actual / b.n)} min</td><td>${Math.round(b.std / b.n)} min</td>
+          <td class="${pace !== null && pace < 80 ? "slipoff" : ""}">${pace === null ? "–" : pace + "%"}</td></tr>`; })).join("")}</tbody></table></div>` : ""}
     <p class="muted small-note">Bins = full bins to the standard (10 sheets, 6 covers or 60 pillowcases). Pace = time it should take at the normal rate (e.g. 20 covers, 25 sheets or 60 pillowcases an hour) against the time it took. 100% = on target; orange under 80%.</p>
     <h3>By person</h3>
     ${Object.keys(people).length ? `<div class="tablewrap"><table class="lntable"><thead><tr><th></th><th>Loads in</th><th>Loads out</th><th>Pieces washed</th><th>Pieces dried</th><th>First – last</th><th>Longest with nothing recorded</th></tr></thead>
