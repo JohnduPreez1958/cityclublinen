@@ -2100,14 +2100,20 @@ function renderPlan(d) {
       const rowHtml = (r) => {
         const first = r.parts[0], here = first.group === p.name;
         const prep = here ? `<td class="pl-prep">common area</td><td class="pl-prep">linen removal</td>` : `<td class="pl-away" colspan="2">at ${esc(shortB(first.group))}</td>`;
-        const tds = p.slots.map((sl) => {
+        let skip = 0;
+        const tds = p.slots.map((sl, si) => {
+          if (skip > 0) { skip--; return ""; }
           const part = r.parts.find((pt) => sl.start + L > pt.start && sl.start < pt.end) || null;
           if (!part) return `<td></td>`;
           if (part.group !== p.name) return sl.start <= part.start && part.start < sl.start + L || (sl.start === p.slots[0].start && part.start <= sl.start)
             ? `<td class="pl-away">${part.start > PLAN_START ? "→ " : ""}${esc(shortB(part.group))}</td>` : `<td class="pl-away"></td>`;
           const cs = part.cells.filter((c) => c.start >= sl.start && c.start < sl.start + L);
           if (!cs.length) return sl.start < part.start && part.start < sl.start + L ? `<td class="pl-away">walk</td>` : `<td></td>`;
-          return `<td class="pl-${cs[0].kind}">${esc(cs.map((c) => label(c, multi)).join(" · "))}${tags(cs)}</td>`;
+          // a 2-bed (two slots long) spans two columns, like on the sheet
+          const span = cs.length === 1 ? Math.min(Math.round(cs[0].min / L), p.slots.length - si) : 1;
+          if (span > 1) skip = span - 1;
+          const beds = cs.length === 1 && cs[0].min > L && cs[0].kind !== "empty" ? ` <small>(${Math.round(cs[0].min / L)} bed)</small>` : "";
+          return `<td class="pl-${cs[0].kind}"${span > 1 ? ` colspan="${span}"` : ""}>${esc(cs.map((c) => label(c, multi)).join(" · "))}${beds}${tags(cs)}</td>`;
         }).join("");
         const note = r.elsewhere.length ? ` <small class="muted">+ ${esc(r.elsewhere.map(shortB).join(", "))}</small>` : "";
         return `<tr><th>Housekeeper ${r.id}${note}</th>${prep}${tds}</tr>`;
@@ -2120,9 +2126,10 @@ function renderPlan(d) {
         <tbody>${p.rows.map(rowHtml).join("")}
           <tr class="pl-sup"><th>SUPERVISOR</th><td colspan="${cols + 2}"><b>${esc(p.cfg.sup || "—")}</b></td></tr></tbody></table></div>
         <p class="muted small-note">${p.counts.co} checkouts${p.arrivals ? ` (${p.arrivals} with a guest arriving)` : ""} · ${p.counts.td} TD · ${p.counts.mini} minis · ${p.counts.empty} empty checks
+          ${p.big.length ? `<br>2-bed (2 slots): ${esc(p.big.map(({ j, beds }) => shortRoom(j) + (beds > 2 ? ` (${beds} bed)` : "")).join(", "))}` : ""}
           → ${p.rows.length} housekeeper${p.rows.length === 1 ? "" : "s"} here${p.rows.length > mine ? ` (${p.rows.length - mine} coming from another building)` : ""}, finishing ${p.rows.map((r) => pmm(r.finish)).join(", ")}${p.cfg.usual ? ` · usually: ${esc(p.cfg.usual)}` : ""}</p></section>`;
     }).join("")}
-    <p class="muted small-note">Moving to another building takes ${MOVE_MIN} min. Apartment sizes (a 2-bed taking two slots) are not counted yet.</p>`;
+    <p class="muted small-note">Moving to another building takes ${MOVE_MIN} min. A 2-bed checkout or TD takes two slots: from the Beds24 room type, and at Albert all the 200s except 217.</p>`;
 }
 const CODES_SHORT = { "Harbour View": "HV", "City Club": "CC" };
 // Beds24 room names often start with the building ("Albert 308", "WEX 522"): the sheet only needs the number
