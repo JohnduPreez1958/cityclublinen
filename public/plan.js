@@ -5,6 +5,7 @@
 // How the work is shared out (John, Dec 2026):
 //  - as few housekeepers as possible, each with a full day (11:00–17:00 after prep and linen removal)
 //  - everyone in a building gets checkouts first (arrival rooms first), then TD (stay-over linen change) shared evenly, then minis
+//  - rooms are numbered per floor: each person gets rooms next to each other (same or nearby floor) to save walking
 //  - empty rooms go on the supervisor's line (she checks them)
 //  - someone without a full day in her building is combined with another building early in the day — never sent elsewhere late
 
@@ -61,7 +62,7 @@ const groupOf = (b) => pcfg(b).group || b;
 function planGroup(name, jobs) {
   const cfg = pcfg(jobs[0].building), L = cfg.slot;
   const live = jobs.filter((j) => !j.gone);
-  const co = live.filter((j) => j.kind === "checkout").sort((a, b) => (!!b.arriving - !!a.arriving) || roomSort(a, b));
+  const co = live.filter((j) => j.kind === "checkout").sort(roomSort); // in room-number (floor) order
   const td = live.filter((j) => j.kind === "change").sort(roomSort);
   const mini = live.filter((j) => j.kind === "light").sort(roomSort);
   const empty = live.filter((j) => j.kind === "empty").sort(roomSort);
@@ -76,16 +77,25 @@ function planGroup(name, jobs) {
   let n = Math.max(1, Math.ceil(co.length / cfg.max), Math.ceil(total / DAY));
   for (;; n++) {
     const rows = Array.from({ length: n }, () => ({ cells: [], load: 0 }));
-    // checkouts shared round the team by time, so everyone starts on checkouts (arrival rooms first)
-    coCells.forEach((c) => { const r = rows.reduce((a, b) => (b.load < a.load ? b : a)); r.cells.push(c); r.load += c.min; });
-    let ok = true;
-    // then TD shared evenly: each one to whoever has the fewest TDs so far (then the least work)
-    for (const c of tdCells) {
-      const fits = rows.filter((x) => x.load + c.min <= DAY);
-      if (!fits.length) { ok = false; break; }
-      const r = fits.reduce((a, b) => ((b.td || 0) < (a.td || 0) || ((b.td || 0) === (a.td || 0) && b.load < a.load) ? b : a));
-      r.cells.push(c); r.load += c.min; r.td = (r.td || 0) + 1;
+    // rooms are numbered per floor, so to save walking each person gets rooms next to each other:
+    // checkouts cut into n runs of neighbouring rooms, about the same time each; she does her arrival rooms first
+    const coTime = coCells.reduce((a, c) => a + c.min, 0);
+    let k = 0, acc = 0;
+    for (const c of coCells) {
+      if (k < n - 1 && acc >= (coTime * (k + 1)) / n) k++;
+      rows[k].cells.push(c); rows[k].load += c.min; acc += c.min;
     }
+    for (const r of rows) r.cells.sort((a, b) => (!!b.rooms[0].arriving - !!a.rooms[0].arriving) || roomSort(a.rooms[0], b.rooms[0]));
+    let ok = true;
+    // then TD shared evenly, from the same floors: the i-th run of neighbouring TDs to the i-th person
+    // (if she has no time left, the nearest person who has)
+    tdCells.forEach((c, i) => {
+      if (!ok) return;
+      const want = Math.min(n - 1, Math.floor((i * n) / tdCells.length));
+      const near = rows.map((r, x) => ({ r, d: Math.abs(x - want) })).filter(({ r }) => r.load + c.min <= DAY).sort((a, b) => a.d - b.d)[0];
+      if (!near) { ok = false; return; }
+      near.r.cells.push(c); near.r.load += c.min;
+    });
     // then minis: fill one person's day before starting the next
     for (const c of ok ? miniCells : []) {
       const r = rows.find((x) => x.load + c.min <= DAY);
