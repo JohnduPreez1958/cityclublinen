@@ -11,7 +11,7 @@
 
 // slot = minutes for one checkout or one linen change (TD); max = checkouts per housekeeper;
 // group = buildings planned together on one sheet; usual = who normally works there (shown as a hint only)
-const PLAN_BUILDINGS = {
+let PLAN_BUILDINGS = {
   "Albert":              { slot: 35, max: 6, sup: "Shelter & Cecilia", usual: "Solange, Lidia, Love, Olga, Lee Martha" },
   "Wex":                 { slot: 45, max: 5, sup: "Sindy & Oscar", usual: "Miss, Esperance, Rachel, Tatiana, Chance" },
   "Riverlands":          { slot: 45, max: 5, sup: "Sindy & Oscar", usual: "Jeansy" },
@@ -52,20 +52,32 @@ const MINIS_PER_SLOT = 2;
 // Riverlands is about 4 km away, and Port View/Braemar 4 km the opposite way: each linked to the main group
 // (Albert/Wex, City Club area) as required, but not to each other except as a last resort;
 // Hotel Bruxelles is about 2 km away: linked only as a last resort
-const PLAN_AREA = {
+let PLAN_AREA = {
   "Albert": "AW", "Wex": "AW", "Riverlands": "RV",
   "Port View": "PB", "Braemar": "PB",
   "City Club & Harbour View": "CC", "City Club Signature": "CC", "City Club Reserve": "CC",
   "York": "CC", "Plein": "CC", "Milner": "CC", "Argyle": "CC",
   "Hotel Bruxelles": "BX",
 };
+// the buildings as set in Settings → Buildings (the values above are only the starting point)
+function setPlanBuildings(list) {
+  if (!Array.isArray(list) || !list.length) return;
+  const on = list.filter((b) => b.active !== false), byName = Object.fromEntries(on.map((b) => [b.name, b]));
+  const group = (b) => { const w = byName[b.with]; if (!w) return b.name; const pair = [b, w].sort((x, y) => on.indexOf(x) - on.indexOf(y)); return pair.map((x) => x.name).join(" & "); };
+  PLAN_BUILDINGS = {}; PLAN_AREA = {};
+  for (const b of on) {
+    const g = group(b);
+    PLAN_BUILDINGS[b.name] = { slot: +b.slot || 35, max: +b.max || 6, sup: b.sup || "", usual: b.usual || "", ...(g !== b.name ? { group: g } : {}) };
+    PLAN_AREA[g] = b.area || "FAR";
+  }
+}
 // 1 = close by, 2 = can be linked if required, 3 = last resort
 // City Club and Signature are one building complex: totally interchangeable, no walk (0 = best)
 const SAME_COMPLEX = (g1, g2) => [g1, g2].sort().join("|") === "City Club & Harbour View|City Club Signature";
 function nearness(g1, g2) {
   if (SAME_COMPLEX(g1, g2)) return 0;
   const a = PLAN_AREA[g1], b = PLAN_AREA[g2];
-  if (a && a === b && a !== "BX") return 1;
+  if (a && a === b && a !== "BX" && a !== "FAR") return 1;
   const pair = [a, b].sort().join("-");
   if (["AW-CC", "AW-RV", "CC-RV", "AW-PB", "CC-PB"].includes(pair)) return 2;
   return 3;
@@ -197,4 +209,4 @@ function buildPlan(jobs) {
   });
 }
 
-if (typeof module !== "undefined") module.exports = { buildPlan, PLAN_BUILDINGS };
+if (typeof module !== "undefined") module.exports = { buildPlan, setPlanBuildings };

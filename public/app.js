@@ -1234,6 +1234,7 @@ function renderLinenSetup(head) {
         <label class="small-note" style="flex:1">Stay-over linen from<input class="t" type="time" id="stSo" value="${esc((linen.cfg.slipTimes || {}).stayFrom || "15:30")}"></label>
         <label class="small-note" style="flex:1">Turndown linen back by<input class="t" type="time" id="stTd" value="${esc((linen.cfg.slipTimes || {}).turndownBy || "17:00")}"></label></div>
         <p class="muted small-note" style="margin:6px 0 0">Checkout linen must be back by the checkout time; turndown linen, plus any checkout linen still out, by the turndown time.</p></div>
+      <h3>Buildings</h3><div class="card" id="buildingSetup"></div>
       <h3>Laundry machines</h3><div class="card" id="machineSetup"><p class="muted">Loading…</p></div>
       <h3>Staff logins</h3><div class="card" id="staffLogins"><p class="muted">Loading…</p></div>
       <h3>Fresh start — clear all linen still out</h3><div class="card" id="freshStart"><p class="muted">Loading…</p></div>
@@ -1264,6 +1265,7 @@ function renderLinenSetup(head) {
     };
     $("#hPrint").onclick = printPins;
     renderStaffLogins();
+    renderBuildingSetup($("#buildingSetup"));
     renderMachineSetup($("#machineSetup"));
     renderFreshStart($("#freshStart"));
 
@@ -1273,6 +1275,51 @@ function renderLinenSetup(head) {
         linen.cfg = await api("config", { method: "POST", body: { types, housekeepers: hks, slipTimes: { checkoutBy: $("#stCo").value, stayFrom: $("#stSo").value, turndownBy: $("#stTd").value } } });
         toast("Settings saved"); state.tab = "day"; render();
       } catch (e) { $("#sErr").textContent = e.message; }
+    };
+  };
+  draw();
+}
+
+// ---------- buildings: add one, or untick Active when it is no longer used (its history stays);
+// each building's planning details are used by the housekeeper plan (Rooms today → Plan)
+function renderBuildingSetup(box) {
+  const list = (linen.cfg.buildingInfo || linen.cfg.buildings.map((name) => ({ name, active: true }))).map((b) => ({ ...b }));
+  const areas = linen.cfg.areas || {};
+  const draw = () => {
+    box.innerHTML = `${list.map((b, i) => `<div class="bset ${b.active === false ? "off" : ""}">
+        <div class="setrow"><input class="t" data-bn="${i}" value="${esc(b.name)}" maxlength="40" placeholder="Building name" style="flex:2">
+          <input class="t" data-bc="${i}" value="${esc(b.code || "")}" maxlength="4" placeholder="Code" style="max-width:70px" title="Short code on sheets, e.g. ALB">
+          <label class="small-note"><input type="checkbox" data-ba="${i}" ${b.active !== false ? "checked" : ""}> Active</label></div>
+        <div class="setrow small-note">
+          <label>Checkouts per housekeeper<input class="t" type="number" min="1" max="15" data-bmx="${i}" value="${esc(b.max || 6)}" style="max-width:70px"></label>
+          <label>Minutes per checkout<input class="t" type="number" min="10" max="120" step="5" data-bsl="${i}" value="${esc(b.slot || 35)}" style="max-width:70px"></label>
+          <label>Area<select class="t" data-bar="${i}">${Object.entries(areas).map(([k, v]) => `<option value="${k}" ${b.area === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
+          <label>Planned together with<select class="t" data-bw="${i}"><option value="">—</option>${list.filter((x, j) => j !== i && x.name).map((x) => `<option ${b.with === x.name ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
+        </div>
+        <div class="setrow small-note">
+          <label style="flex:1">Supervisor(s)<input class="t" data-bsu="${i}" value="${esc(b.sup || "")}" maxlength="60"></label>
+          <label style="flex:2">Usually works there<input class="t" data-bu="${i}" value="${esc(b.usual || "")}" maxlength="120"></label>
+        </div></div>`).join("")}
+      <button class="btn light small" id="bAdd">+ Add building</button>
+      <p class="muted small-note">A building no longer in use: untick <b>Active</b> — it drops out of the lists and the plan, and its old sheets stay in the reports.
+        A new building's rooms are found in Beds24 when its name is part of the Beds24 property name (e.g. "Tall Tree" in "Tall Tree Apartments").</p>
+      <p id="bErr" style="color:var(--red);min-height:1.2em"></p>
+      <button class="btn gold small" id="bSave">Save buildings</button>`;
+    const sync = () => {
+      const set = (attr, key, f = (x) => x.value) => box.querySelectorAll(`[${attr}]`).forEach((x) => (list[+x.getAttribute(attr)][key] = f(x)));
+      set("data-bn", "name"); set("data-bc", "code"); set("data-ba", "active", (x) => x.checked); set("data-bmx", "max", (x) => +x.value);
+      set("data-bsl", "slot", (x) => +x.value); set("data-bar", "area"); set("data-bw", "with"); set("data-bsu", "sup"); set("data-bu", "usual");
+    };
+    box.querySelectorAll("[data-ba]").forEach((x) => (x.onchange = () => { sync(); draw(); }));
+    $("#bAdd").onclick = () => { sync(); list.push({ name: "", code: "", active: true, max: 6, slot: 35, area: "CC", with: "", sup: "", usual: "" }); draw(); };
+    $("#bSave").onclick = async () => {
+      sync();
+      try {
+        const r = await api("buildings", { method: "POST", body: { list: list.filter((b) => b.name.trim()) } });
+        Object.assign(linen.cfg, r);
+        list.splice(0, list.length, ...r.buildingInfo.map((b) => ({ ...b })));
+        toast("Buildings saved"); draw();
+      } catch (e) { $("#bErr").textContent = e.message; }
     };
   };
   draw();
@@ -2078,6 +2125,7 @@ const longDay = (d) => new Date(d + "T12:00:00").toLocaleDateString("en-ZA", { w
 
 // draft plan laid out like the manual planning sheet (see plan.js)
 function renderPlan(d) {
+  setPlanBuildings(linen.cfg && linen.cfg.buildingInfo);
   const all = buildPlan(d.jobs);
   const plans = rooms.building ? all.filter((p) => p.name === rooms.building || p.name.split(" & ").includes(rooms.building)) : all;
   if (!plans.length) return `<div class="empty">No rooms found in Beds24 for this day.</div>`;

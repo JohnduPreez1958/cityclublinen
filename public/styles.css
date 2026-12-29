@@ -513,3 +513,7 @@ table.pl tr.pl-sup td { text-align: left; }
 main.wide { max-width: none; }
 .pl-away { background: #eef0f2; color: #555; font-style: italic; }
 .pl-free { background: #c0261d; color: #fff; border-radius: 3px; padding: 0 4px; font-size: 11px; font-weight: 600; }
+.bset { border-bottom: 1px solid var(--line, #e3e6ea); padding: 6px 0 8px; margin-bottom: 6px; }
+.bset.off { opacity: .55; }
+.bset .setrow label { display: flex; flex-direction: column; gap: 2px; }
+.bset .setrow { flex-wrap: wrap; gap: 8px; }
