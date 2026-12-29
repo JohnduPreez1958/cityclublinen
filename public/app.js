@@ -1619,8 +1619,12 @@ async function renderShift() {
     const ls = ironed.filter((l) => l.machine === m.id && l.endedAt);
     const hours = ls.reduce((a, l) => a + (l.endedAt - l.startedAt), 0) / 36e5;
     const target = ls.filter((l) => l.minutes).reduce((a, l) => a + l.minutes, 0) / 60, actual = ls.filter((l) => l.minutes).reduce((a, l) => a + (l.endedAt - l.startedAt), 0) / 36e5;
-    return { m, n: ls.length, pieces: sum(ls), hours, perHour: hours ? Math.round(sum(ls) / hours) : 0, pace: actual ? Math.round((target / actual) * 100) : null };
+    const per = {}; for (const l of ls) for (const [k, v] of Object.entries(l.items || {})) per[k] = (per[k] || 0) + v;
+    const bins = m.bin ? Object.entries(per).reduce((a, [k, v]) => a + (m.bin[k] ? v / m.bin[k] : 0), 0) : 0;
+    return { m, n: ls.length, pieces: sum(ls), per, bins, hours, perHour: hours ? Math.round(sum(ls) / hours) : 0, pace: actual ? Math.round((target / actual) * 100) : null };
   }).filter((r) => r.n || r.m.id === "I01");
+  // the items that went through the ironers this shift (sheets, covers, pillowcases …), each in its own column
+  const ironItems = prod.cfg.items.filter((i) => ironRows.some((r) => r.per[i.id]) || prod.cfg.machines.some((m) => m.kind === "iron" && (m.bin || {})[i.id]));
   const rows = prod.cfg.machines.filter((m) => m.kind === "wash" || m.kind === "dry").map((m) => {
     const ls = loads.filter((l) => l.machine === m.id);
     const busy = ls.reduce((a, l) => a + ((l.endedAt || Math.min(now, l.startedAt + (l.minutes || m.minutes) * 6e4)) - l.startedAt), 0) / 6e4;
@@ -1683,10 +1687,10 @@ async function renderShift() {
     ${live ? `<p class="muted small-note">This shift is still running — the figures grow as loads are recorded.</p>` : ""}
     <p class="muted small-note">Possible = how many full cycles fit in 8 hours. Avg full = how full the loads were, against the full-load sizes in Settings (orange under 70%). Standing empty (washers only — dryers wait for the washers) and waiting to be emptied count only the time beyond the ${prod.cfg.slack || 10} minutes allowed to empty and reload (Settings).</p>
     <h3>Ironing</h3>
-    <div class="tablewrap"><table class="lntable"><thead><tr><th></th><th>Batches</th><th>Pieces</th><th>Hours</th><th>Per hour</th><th>Pace</th></tr></thead>
-      <tbody>${ironRows.map((r) => `<tr><td>${esc(r.m.name)}</td><td>${r.n}</td><td>${r.pieces}</td><td>${r.hours.toFixed(1)}</td><td>${r.perHour}</td>
+    <div class="tablewrap"><table class="lntable"><thead><tr><th></th><th>Batches</th><th>Bins</th>${ironItems.map((i) => `<th>${esc(i.name)}</th>`).join("")}<th>Pieces</th><th>Hours</th><th>Per hour</th><th>Pace</th></tr></thead>
+      <tbody>${ironRows.map((r) => `<tr><td>${esc(r.m.name)}</td><td>${r.n}</td><td>${r.bins ? Math.round(r.bins * 10) / 10 : "–"}</td>${ironItems.map((i) => `<td>${r.per[i.id] || ""}</td>`).join("")}<td>${r.pieces}</td><td>${r.hours.toFixed(1)}</td><td>${r.perHour}</td>
         <td class="${r.pace !== null && r.pace < 80 ? "slipoff" : ""}">${r.pace === null ? "–" : r.pace + "%"}</td></tr>`).join("")}</tbody></table></div>
-    <p class="muted small-note">Pace = time it should take at the normal rate (e.g. 20 covers, 25 sheets or 60 pillowcases an hour) against the time it took. 100% = on target; orange under 80%.</p>
+    <p class="muted small-note">Bins = full bins to the standard (10 sheets, 6 covers or 60 pillowcases). Pace = time it should take at the normal rate (e.g. 20 covers, 25 sheets or 60 pillowcases an hour) against the time it took. 100% = on target; orange under 80%.</p>
     <h3>By person</h3>
     ${Object.keys(people).length ? `<div class="tablewrap"><table class="lntable"><thead><tr><th></th><th>Loads in</th><th>Loads out</th><th>Pieces washed</th><th>Pieces dried</th><th>First – last</th><th>Longest with nothing recorded</th></tr></thead>
       <tbody>${Object.entries(people).sort((a, b) => b[1].gap - a[1].gap).map(([k, p]) => `<tr class="${p.gap > 90 ? "rowbad" : p.gap > 60 ? "rowwarn" : ""}"><td>${esc(k)}</td><td>${p.loads}</td><td>${p.emptied}</td><td>${p.washed}</td><td>${p.dried}</td>
