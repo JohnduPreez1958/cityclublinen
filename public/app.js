@@ -2439,7 +2439,7 @@ async function renderRooms(force) {
 
   const badges = (j) => `${j.arriving ? `<span class="badge b-who">Arriving: ${esc(j.arriving)}</span>` : ""}${j.added ? `<span class="badge b-plan">New after ${esc(d.cutoff)}</span>` : ""}${j.gone ? `<span class="badge b-open">Not needed any more</span>` : ""}`;
   const info = (j) => j.kind === "checkout" ? ` · ${esc(j.guest || "")}${j.nights ? ` (${j.nights} night${j.nights === 1 ? "" : "s"})` : ""}`
-    : (j.kind === "change" || j.kind === "light") ? ` · ${esc(j.guest || "")} · night ${j.night} of ${j.nights}, leaves ${esc(j.leaves || "")}` : "";
+    : (j.kind === "change" || j.kind === "light") ? ` · ${esc(j.guest || "")} · night ${j.night} of ${j.nights}, leaves ${esc(j.leaves || "")}${j.extended ? " · extended booking" : ""}` : "";
   const redoNote = (j) => (j.redo && j.redo.length && rmSt(j) !== "inspected" ? `<div class="small-note neg">Redo (${esc(j.redo[j.redo.length - 1].hm)}, ${esc(j.redo[j.redo.length - 1].by)}): ${esc(j.redo[j.redo.length - 1].note)}</div>` : "");
   const tick = (j) => {
     const st = rmSt(j);
@@ -2510,7 +2510,7 @@ async function renderRooms(force) {
             return l.length ? `<h4 class="rm-h k-${k}">${RM_LABEL[k]} <span>${l.filter((j) => !j.gone && rmSt(j) !== "inspected").length} to do</span></h4><ul class="rm">${l.map(row).join("")}</ul>` : ""; }).join("")}
           ${blk.length ? `<h4 class="rm-h k-bl">Blocked in Beds24 <span>${blk.length}</span></h4><ul class="rm">${blk.map((x) => `<li><div><b>${esc(x.room)}</b><span class="muted"> · ${esc(x.note)}</span></div></li>`).join("")}</ul>` : ""}
         </section>`; }).join("") || `<div class="empty">No rooms found in Beds24 for this day.</div>`}
-      <p class="muted small-note">Linen changes: 4-night stays after 2 nights; 5 nights or more after every 3 nights; never on a Sunday (done on the Saturday). Stays of 3 nights or fewer get light cleans only. A room is complete only once a supervisor has inspected it.</p>`;
+      <p class="muted small-note">Linen changes: 4-night stays after 2 nights; 5 nights or more after every 3 nights; never on a Sunday (done on the Saturday). Stays of 3 nights or fewer get light cleans only. An extension booked as a new booking (same guest, same room, back to back) counts as one stay. A room is complete only once a supervisor has inspected it.</p>`;
   }
 
   document.querySelectorAll("[data-day]").forEach((b) => (b.onclick = () => { rooms.date = b.dataset.day; renderRooms(); window.scrollTo(0, 0); }));
