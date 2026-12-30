@@ -270,6 +270,24 @@ function whoHtml(names, id, esc) {
   return `${esc(s.name)}${s.late ? ` <span class="pl-arr" title="Will be late (staff page)">late, ${esc(s.late)}</span>` : ""}`;
 }
 
+// ---------- one housekeeper's own day (shown in the sign-in app after she signs in)
+function renderMyPlanHTML(d, myName) {
+  const esc = planEsc, hm = (m) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+  setPlanBuildings(d.buildingInfo);
+  const all = buildPlan(d.jobs), names = assignNames(all, d.staff);
+  let id = null;
+  for (const [k, v] of names) if (v && v.name === myName) id = k;
+  if (id === null) return `<p class="mu">You are not on today's housekeeping plan. Ask your supervisor where to work.</p>`;
+  const parts = new Map();
+  for (const p of all) for (const r of p.rows) if (r.id === id) for (const pt of r.parts) parts.set(pt.group + "@" + pt.start, pt);
+  const list = [...parts.values()].sort((a, b) => a.start - b.start);
+  const what = { checkout: "Checkout", change: "TD – change the linen", light: "Mini", empty: "Check empty room" };
+  const out = list.map((pt) => `<div class="mp-b"><b>${esc(pt.group)}</b> <span class="mu">from ${hm(pt.start)}</span></div><ul class="mp">${pt.cells.map((c) =>
+    `<li><span class="mp-t">${hm(c.start)}</span> <b>${esc(c.rooms.map((j) => j.room).join(", "))}</b> · ${what[c.kind] || c.kind}${c.rooms.some((j) => j.arriving) ? ` <span class="mp-arr">guest arriving – first</span>` : ""}</li>`).join("")}</ul>`).join("");
+  const end = Math.max(...list.map((pt) => pt.end ?? (pt.cells.length ? pt.cells[pt.cells.length - 1].end : pt.start)));
+  return `${out}<p class="mu">Finished about ${hm(end)}.${end <= PLAN_END - FULL_ENOUGH ? " Then ask your supervisor for more work." : ""} Your supervisor may change the plan.</p>`;
+}
+
 const planEsc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const planDay = (d) => new Date(d + "T12:00:00").toLocaleDateString("en-ZA", { weekday: "long", day: "numeric", month: "long" });
 // ---------- drawing the plan (used by the linen app and by the staff page /team)
@@ -413,4 +431,4 @@ function renderLinenHTML(d, { building = "", buildingInfo = null } = {}) {
       <p class="muted small-note">Rooms with 2 single beds (${esc(Object.entries(PLAN_BUILDINGS).filter(([, c]) => c.twins).map(([b, c]) => b + " " + c.twins).join("; ") || "none")}) count as 2 beds — single sheets and covers.</p></section>`;
 }
 
-if (typeof module !== "undefined") module.exports = { buildPlan, setPlanBuildings, assignNames };
+if (typeof module !== "undefined") module.exports = { buildPlan, setPlanBuildings, assignNames, renderMyPlanHTML };

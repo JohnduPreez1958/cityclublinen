@@ -1355,7 +1355,8 @@ async function renderPlanStaff(box) {
       <label><b>Preferred buildings</b> (used there first; still sent anywhere if needed)</label>${checks("p", "prefer")}
       <label>May work in</label>${checks("b", "buildings")}
       <label>Never at</label>${checks("n", "notAt")}
-      <div class="setrow"><label style="flex:1">Lives in<input class="t" id="psPlace" value="${esc(s.place || "")}" maxlength="40"></label>
+      <div class="setrow"><label style="flex:1">Staff number (sign-in app)<input class="t" id="psCode" value="${esc(s.code || "")}" maxlength="12" placeholder="e.g. T032"></label>
+        <label style="flex:1">Lives in<input class="t" id="psPlace" value="${esc(s.place || "")}" maxlength="40"></label>
         <label style="flex:1">Phone<input class="t" id="psPhone" value="${esc(s.phone || "")}" maxlength="20"></label></div>
       <label>Note<input class="t" id="psNote" value="${esc(s.note || "")}" maxlength="120"></label></div>`;
   };
@@ -1370,7 +1371,7 @@ async function renderPlanStaff(box) {
     s.prefer = [...box.querySelectorAll("[data-psp]:checked")].map((x) => x.dataset.psp);
     s.otherWork = $("#psOw").value.trim() || null;
     const hk = [...box.querySelectorAll("[data-pshk]:checked")].map((x) => +x.dataset.pshk); s.hkDays = hk.length ? hk : null;
-    s.place = $("#psPlace").value.trim(); s.phone = $("#psPhone").value.trim(); s.note = $("#psNote").value.trim();
+    s.code = $("#psCode").value.trim().toUpperCase(); s.place = $("#psPlace").value.trim(); s.phone = $("#psPhone").value.trim(); s.note = $("#psNote").value.trim();
   };
   // upload the same kind of Excel list as before (Housekeeper / Property / Comments / Off days / Leave days / Contact Number)
   async function psUpload(file) {
@@ -1386,7 +1387,7 @@ async function renderPlanStaff(box) {
         const h = rows.findIndex((r) => r.some((c) => /^\s*off days\s*$/i.test(c)));
         if (h < 0) continue;
         const col = (re) => rows[h].findIndex((c) => re.test(String(c)));
-        const cS = col(/sundays? off/i), cW = col(/every second/i), cG = col(/^\s*group\s*$/i), cPr = col(/prefer/i), cOw = col(/other work/i), cHd = col(/housekeeping days/i), cP = col(/property/i), cC = col(/comment/i), cO = col(/^\s*off days\s*$/i), cL = col(/leave/i), cT = col(/contact|phone/i);
+        const cS = col(/sundays? off/i), cW = col(/every second/i), cG = col(/^\s*group\s*$/i), cPr = col(/prefer/i), cOw = col(/other work/i), cHd = col(/housekeeping days/i), cSn = col(/staff (no|number)/i), cP = col(/property/i), cC = col(/comment/i), cO = col(/^\s*off days\s*$/i), cL = col(/leave/i), cT = col(/contact|phone/i);
         const head = String(rows[h][0] || name);
         const sheetTier = /semi/i.test(head) ? "semi" : /perm/i.test(head) ? "perm" : "extra";
         for (const r of rows.slice(h + 1)) {
@@ -1400,6 +1401,7 @@ async function renderPlanStaff(box) {
           const prefer = cPr >= 0 ? psBlds(String(r[cPr] || ""), blds) : null;
           const ow = cOw >= 0 ? String(r[cOw] || "").trim() || null : undefined;
           const hkd = cHd >= 0 ? psDays(String(r[cHd] || "")) : undefined;
+          const sn = cSn >= 0 ? String(r[cSn] || "").trim().toUpperCase() : "";
           const altTxt = cW >= 0 ? String(r[cW] || "").trim() : "";
           const alt = altTxt ? ((PS_ALT.find((a) => a[0] && a[1].toLowerCase().startsWith(altTxt.toLowerCase())) || [null])[0]) : cS >= 0 ? psAlt(r[cS]) : null;
           // same full name; or the same first name when only one person has it and she is in the same group (so "Natasha 2" stays apart)
@@ -1408,7 +1410,7 @@ async function renderPlanStaff(box) {
           if (!s) {
             const note = cC >= 0 ? String(r[cC] || "") : "";
             s = { id: "", name: nm.trim(), place: place.trim(), tier, buildings: psBlds(String(cP >= 0 ? r[cP] : ""), blds), notAt: /argyle/i.test(note) ? ["Argyle"] : /not.*bruxelles/i.test(note) ? ["Hotel Bruxelles"] : [],
-              offDay: off >= 0 ? off : null, altOff: alt, onlyDays: psOnly(note), leave: lv, prefer: prefer || [], otherWork: ow || null, hkDays: ow ? hkd || null : null, phone, note, active: true };
+              offDay: off >= 0 ? off : null, altOff: alt, onlyDays: psOnly(note), code: sn, leave: lv, prefer: prefer || [], otherWork: ow || null, hkDays: ow ? hkd || null : null, phone, note, active: true };
             for (const bi of linen.cfg.buildingInfo || []) // also where she usually works (Settings → Buildings), e.g. Port View
               if (String(bi.usual || "").split(",").some((u) => u.trim().toLowerCase() === s.name.toLowerCase()) && !s.buildings.includes(bi.name) && !s.notAt.includes(bi.name)) s.buildings.push(bi.name);
             s.buildings = s.buildings.filter((b) => !s.notAt.includes(b));
@@ -1417,6 +1419,7 @@ async function renderPlanStaff(box) {
           }
           if (cG >= 0 && g && s.tier !== tier) { changes.push(`${esc(s.name)}: group → <b>${PS_TIERS.find((t) => t[0] === tier)[1]}</b>`); s.tier = tier; }
           if (cW >= 0 && !altTxt && s.altOff) { changes.push(`${esc(s.name)}: no every-second-week day off any more`); s.altOff = null; }
+          if (sn && sn !== (s.code || "")) { changes.push(`${esc(s.name)}: staff number → <b>${esc(sn)}</b>`); s.code = sn; }
           if (prefer && prefer.join() !== (s.prefer || []).join()) { changes.push(`${esc(s.name)}: preferred buildings → <b>${esc(prefer.join(", ") || "none")}</b>`); s.prefer = prefer; }
           if (ow !== undefined && (ow || null) !== (s.otherWork || null)) { changes.push(`${esc(s.name)}: other work → <b>${esc(ow || "housekeeping only")}</b>`); s.otherWork = ow; }
           if (hkd !== undefined && s.otherWork && JSON.stringify(hkd || null) !== JSON.stringify(s.hkDays || null)) { changes.push(`${esc(s.name)}: housekeeping days → <b>${hkd ? hkd.map((d) => PS_DAYS[d].slice(0, 3)).join("/") : "none"}</b>`); s.hkDays = hkd; }
