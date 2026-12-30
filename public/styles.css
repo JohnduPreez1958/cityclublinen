@@ -519,3 +519,16 @@ main.wide { max-width: none; }
 .bset .setrow { flex-wrap: wrap; gap: 8px; }
 .lntable .num { text-align: right; } .ln-total th, .ln-total td { font-weight: 700; border-top: 2px solid #333; } .ln-sub td, .ln-sub th { font-style: italic; } .ln-own th, .ln-own td { background: #f4f5f7; }
 .binrow { display: flex; gap: 10px; align-items: center; margin: 8px 0; } .binbtn { flex: 1; padding: 14px; font-size: 16px; } .binrow label { max-width: 130px; }
+.pl-temp { background: #fff3cd; color: #7a5200; border: 1px dashed #c99a00; border-radius: 4px; padding: 1px 6px; font-weight: 600; }
+/* Settings → Housekeepers for the plan */
+.ps-tier { margin: 14px 0 6px; font-weight: 700; }
+.ps-row { display: flex; gap: 8px; align-items: center; padding: 7px 4px; border-bottom: 1px solid #eee; flex-wrap: wrap; }
+.ps-row.off { opacity: .5; }
+.ps-row .nm { font-weight: 600; min-width: 120px; }
+.ps-row .sm { font-size: 12px; color: #666; flex: 1; min-width: 180px; }
+.ps-edit { background: #faf8f3; border: 1px solid #e6dfcf; border-radius: 8px; padding: 10px; margin: 6px 0 10px; }
+.ps-edit label { display: block; font-size: 13px; margin: 6px 0 2px; }
+.ps-checks { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 13px; }
+.ps-checks label { display: inline-flex; gap: 4px; align-items: center; margin: 0; }
+.ps-leave { display: flex; gap: 6px; align-items: center; margin: 4px 0; flex-wrap: wrap; }
+.ps-changes { font-size: 13px; max-height: 300px; overflow: auto; background: #fff; border: 1px solid #ddd; border-radius: 6px; padding: 6px 10px; }
