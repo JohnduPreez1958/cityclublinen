@@ -2510,7 +2510,7 @@ async function renderRooms(force) {
             return l.length ? `<h4 class="rm-h k-${k}">${RM_LABEL[k]} <span>${l.filter((j) => !j.gone && rmSt(j) !== "inspected").length} to do</span></h4><ul class="rm">${l.map(row).join("")}</ul>` : ""; }).join("")}
           ${blk.length ? `<h4 class="rm-h k-bl">Blocked in Beds24 <span>${blk.length}</span></h4><ul class="rm">${blk.map((x) => `<li><div><b>${esc(x.room)}</b><span class="muted"> · ${esc(x.note)}</span></div></li>`).join("")}</ul>` : ""}
         </section>`; }).join("") || `<div class="empty">No rooms found in Beds24 for this day.</div>`}
-      <p class="muted small-note">Linen changes: 4-night stays after 2 nights; 5 nights or more after every 3 nights; never on a Sunday (done on the Saturday). Stays of 3 nights or fewer get light cleans only. An extension booked as a new booking (same guest, same room, back to back) counts as one stay. A room is complete only once a supervisor has inspected it.</p>`;
+      <p class="muted small-note">Linen changes (TD): after every 3 nights while the guest is still staying (4 nights or more: after night 3, 6, 9…); never on a Sunday (done on the Saturday). Stays of 3 nights or fewer get minis only, then the checkout. An extension booked as a new booking (same guest, same room, back to back) counts as one stay. A room is complete only once a supervisor has inspected it.</p>`;
   }
 
   document.querySelectorAll("[data-day]").forEach((b) => (b.onclick = () => { rooms.date = b.dataset.day; renderRooms(); window.scrollTo(0, 0); }));
